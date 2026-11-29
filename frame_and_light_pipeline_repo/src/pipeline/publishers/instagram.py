@@ -1,0 +1,131 @@
+"""Instagram Reels publisher via Meta Graph API (2-step container + status polling + rate check)."""
+
+from __future__ import annotations
+
+import logging
+import time
+
+import httpx
+from tenacity import retry, stop_after_attempt, wait_exponential
+
+from pipeline.config import PipelineSettings
+from pipeline.publishers.base import PlatformPublisher, PublishRequest, PublishResult
+from pipeline.state.models import PlatformStatus
+
+logger = logging.getLogger(__name__)
+
+
+class InstagramPublisher(PlatformPublisher):
+    platform_name = "instagram"
+    GRAPH_BASE = "https://graph.facebook.com/v23.0"
+
+    def __init__(self, settings: PipelineSettings) -> None:
+        self.settings = settings
+
+    def _credentials(self) -> tuple[str, str]:
+        ig_user_id = self.settings.resolve_secret("ig_user_id")
+        token = self.settings.resolve_secret("ig_long_lived_token")
+        if not (ig_user_id and token):
+            raise RuntimeError("Missing IG_USER_ID or IG_LONG_LIVED_TOKEN.")
+        return ig_user_id, token
+
+    def check_publishing_limit(self, ig_user_id: str, token: str) -> int:
+        """Query Meta's rolling 24h publish usage (official cap: 100/24h)."""
+        resp = httpx.get(
+            f"{self.GRAPH_BASE}/{ig_user_id}/content_publishing_limit",
+            params={"fields": "quota_usage,config", "access_token": token},
+            timeout=20.0,
+        )
+        resp.raise_for_status()
+        data = resp.json().get("data", [{}])[0]
+        usage = int(data.get("quota_usage", 0))
+        if usage >= 95:
+            raise RuntimeError(f"Instagram rolling 24h publish limit nearly reached ({usage}/100).")
+        return usage
+
+    def _create_container(
+        self,
+        *,
+        ig_user_id: str,
+        token: str,
+        video_url: str,
+        caption: str,
+        ai_disclosure: bool,
+    ) -> tuple[str, bool]:
+        payload = {
+            "media_type": "REELS",
+            "video_url": video_url,
+            "caption": caption,
+            "share_to_feed": "true",
+            "access_token": token,
+        }
+        ai_applied = False
+        if ai_disclosure:
+            payload["is_ai_generated"] = "true"
+
+        resp = httpx.post(f"{self.GRAPH_BASE}/{ig_user_id}/media", data=payload, timeout=30.0)
+        if resp.status_code == 400 and ai_disclosure:
+            # Graceful fallback if Graph version rejects is_ai_generated on REELS containers
+            logger.warning("Graph API rejected is_ai_generated on REELS container; retrying without param.")
+            payload.pop("is_ai_generated", None)
+            resp = httpx.post(f"{self.GRAPH_BASE}/{ig_user_id}/media", data=payload, timeout=30.0)
+        else:
+            ai_applied = ai_disclosure
+
+        resp.raise_for_status()
+        return str(resp.json()["id"]), ai_applied
+
+    def _poll_container(self, container_id: str, token: str, timeout_sec: int = 180) -> None:
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            resp = httpx.get(
+                f"{self.GRAPH_BASE}/{container_id}",
+                params={"fields": "status_code,status", "access_token": token},
+                timeout=20.0,
+            )
+            resp.raise_for_status()
+            status_code = resp.json().get("status_code")
+            if status_code == "FINISHED":
+                return
+            if status_code in {"ERROR", "EXPIRED"}:
+                raise RuntimeError(f"Instagram container {container_id} failed: {resp.json()}")
+            time.sleep(5)
+        raise TimeoutError(f"Instagram container {container_id} timed out after {timeout_sec}s.")
+
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=2, min=3, max=30))
+    def publish(self, request: PublishRequest) -> PublishResult:
+        if not request.public_video_url:
+            raise RuntimeError(
+                "Instagram Graph API requires a publicly reachable HTTPS video_url (e.g. GCS signed URL)."
+            )
+        ig_user_id, token = self._credentials()
+        self.check_publishing_limit(ig_user_id, token)
+
+        hashtags = " ".join(f"#{h.lstrip('#')}" for h in request.metadata.instagram_hashtags)
+        caption = f"{request.metadata.instagram_caption}\n\n{hashtags}".strip()
+
+        container_id, ai_applied = self._create_container(
+            ig_user_id=ig_user_id,
+            token=token,
+            video_url=request.public_video_url,
+            caption=caption,
+            ai_disclosure=request.ai_disclosure_enabled,
+        )
+        self._poll_container(container_id, token)
+
+        pub_resp = httpx.post(
+            f"{self.GRAPH_BASE}/{ig_user_id}/media_publish",
+            data={"creation_id": container_id, "access_token": token},
+            timeout=30.0,
+        )
+        pub_resp.raise_for_status()
+        media_id = str(pub_resp.json()["id"])
+        logger.info("Instagram Reel published: id=%s", media_id)
+        return PublishResult(
+            platform=self.platform_name,
+            status=PlatformStatus.PUBLISHED,
+            external_id=media_id,
+            mode="instagram_graph_api",
+            ai_disclosure_applied=ai_applied,
+            details=f"container={container_id}",
+        )
