@@ -1,0 +1,119 @@
+name: Produce, QA & Publish (4x/week Europe/Athens)
+
+on:
+  schedule:
+    - cron: "0 16,17 * * 1,3,5,0"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry-run mode (renders MP4 + QA, zero live uploads)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: photo-pipeline-state
+  cancel-in-progress: false
+
+jobs:
+  produce_and_publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: ${{ vars.PIPELINE_ENABLED != 'false' }}
+    steps:
+      - name: DST-accurate Europe/Athens 19:00 guard
+        id: tz_guard
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          HOUR=$(python3 -c 'from datetime import datetime; from zoneinfo import ZoneInfo; print(datetime.now(ZoneInfo("Europe/Athens")).hour)')
+          [ "$HOUR" = "19" ] && echo "should_run=true" >> "$GITHUB_OUTPUT" || echo "should_run=false" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.tz_guard.outputs.should_run == 'true'
+
+      - name: Checkout persistent state branch into ./data
+        if: steps.tz_guard.outputs.should_run == 'true'
+        run: |
+          git config user.name "photo-pipeline-bot"
+          git config user.email "photo-pipeline-bot@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin state >/dev/null 2>&1; then
+            git fetch origin state && git worktree add -B state data origin/state
+          else
+            git worktree add --orphan -b state data
+          fi
+
+      - name: Install FFmpeg & Inter font
+        if: steps.tz_guard.outputs.should_run == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-inter && fc-cache -f
+
+      - uses: actions/setup-python@v5
+        if: steps.tz_guard.outputs.should_run == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Install pipeline & Chromium
+        if: steps.tz_guard.outputs.should_run == 'true'
+        run: |
+          pip install -q ./frame_and_light_pipeline_repo google-genai
+          playwright install chromium
+
+      - name: Run Script -> Production -> QA -> Publish ($0.00 cap)
+        if: steps.tz_guard.outputs.should_run == 'true'
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || vars.DRY_RUN || 'true' }}
+          STATE_BACKEND: local
+          LOCAL_DATA_DIR: ./data
+          OUTPUT_DIR: ./output
+          ASSETS_DIR: ./frame_and_light_pipeline_repo/assets
+          DAILY_SPEND_CAP_USD: "0.0"
+          SYSTEM_ENABLED: ${{ vars.PIPELINE_ENABLED || 'true' }}
+          AI_DISCLOSURE_ENABLED: "true"
+          TTS_PROVIDER: auto
+          EDGE_TTS_VOICE: en-US-AndrewNeural
+          TIKTOK_MODE: inbox_draft
+          ALERT_BACKEND: gmail_smtp
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          META_APP_ID: ${{ secrets.META_APP_ID }}
+          META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_LONG_LIVED_TOKEN: ${{ secrets.IG_LONG_LIVED_TOKEN }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_BUCKET: ${{ vars.SUPABASE_BUCKET || 'reels-staging' }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          GMAIL_SMTP_USER: ${{ secrets.GMAIL_SMTP_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: photo-pipeline produce
+
+      - name: Upload MP4 & QA preview artifact (7 days)
+        if: always() && steps.tz_guard.outputs.should_run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-run-${{ github.run_number }}
+          path: |
+            output/*/video.mp4
+            output/*/cover.png
+            output/*/qa_report.json
+            output/*/timestamps.json
+            output/*/metadata.json
+            output/*/publish_dry_run_plan.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Commit & push state branch
+        if: always() && steps.tz_guard.outputs.should_run == 'true'
+        run: |
+          if [ -d data/.git ] || [ -f data/.git ]; then
+            cd data && git add -A
+            git diff --cached --quiet || (git commit -m "state: produce #${{ github.run_number }}" && git push origin HEAD:state)
+          fi
