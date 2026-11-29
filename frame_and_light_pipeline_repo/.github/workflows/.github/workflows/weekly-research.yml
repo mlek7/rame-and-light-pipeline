@@ -1,0 +1,66 @@
+name: Weekly Research Agent (Europe/Athens)
+
+on:
+  schedule:
+    - cron: "0 3,4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: photo-pipeline-state
+  cancel-in-progress: false
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    if: ${{ vars.PIPELINE_ENABLED != 'false' }}
+    steps:
+      - name: DST-accurate Europe/Athens 06:00 guard
+        id: tz_guard
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          HOUR=$(python3 -c 'from datetime import datetime; from zoneinfo import ZoneInfo; print(datetime.now(ZoneInfo("Europe/Athens")).hour)')
+          [ "$HOUR" = "6" ] && echo "should_run=true" >> "$GITHUB_OUTPUT" || echo "should_run=false" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.tz_guard.outputs.should_run == 'true'
+
+      - name: Checkout state branch into ./data
+        if: steps.tz_guard.outputs.should_run == 'true'
+        run: |
+          git config user.name "photo-pipeline-bot"
+          git config user.email "photo-pipeline-bot@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin state >/dev/null 2>&1; then
+            git fetch origin state && git worktree add -B state data origin/state
+          else
+            git worktree add --orphan -b state data
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.tz_guard.outputs.should_run == 'true'
+        with:
+          python-version: "3.12"
+
+      - run: pip install -q ./frame_and_light_pipeline_repo google-genai
+        if: steps.tz_guard.outputs.should_run == 'true'
+
+      - name: Run Weekly Research Agent
+        if: steps.tz_guard.outputs.should_run == 'true'
+        env:
+          DRY_RUN: ${{ vars.DRY_RUN || 'false' }}
+          STATE_BACKEND: local
+          LOCAL_DATA_DIR: ./data
+          DAILY_SPEND_CAP_USD: "0.0"
+          SYSTEM_ENABLED: ${{ vars.PIPELINE_ENABLED || 'true' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: photo-pipeline research
+
+      - name: Commit & push state branch
+        if: steps.tz_guard.outputs.should_run == 'true'
+        run: |
+          cd data && git add -A
+          git diff --cached --quiet || (git commit -m "state: weekly research" && git push origin HEAD:state)
