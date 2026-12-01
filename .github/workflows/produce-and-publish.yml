@@ -2,7 +2,7 @@ name: Produce, QA & Publish (4x/week Europe/Athens)
 
 on:
   schedule:
-    - cron: "0 16,17 * * 1,3,5,0"
+   - cron: "0 17 * * 1,3,5,0"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 20
     if: ${{ vars.PIPELINE_ENABLED != 'false' }}
     steps:
-      - name: DST-accurate Europe/Athens 19:00 guard
+      - name: 
         id: tz_guard
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -33,10 +33,8 @@ jobs:
           [ "$HOUR" = "19" ] && echo "should_run=true" >> "$GITHUB_OUTPUT" || echo "should_run=false" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
-        if: steps.tz_guard.outputs.should_run == 'true'
 
       - name: Checkout persistent state branch into ./data
-        if: steps.tz_guard.outputs.should_run == 'true'
         run: |
           git config user.name "photo-pipeline-bot"
           git config user.email "photo-pipeline-bot@users.noreply.github.com"
@@ -96,8 +94,8 @@ jobs:
         run: photo-pipeline produce
 
       - name: Upload MP4 & QA preview artifact (7 days)
-        if: always() && steps.tz_guard.outputs.should_run == 'true'
-        uses: actions/upload-artifact@v4
+if: always()
+uses: actions/upload-artifact@v4
         with:
           name: video-run-${{ github.run_number }}
           path: |
