@@ -39,6 +39,17 @@ class PublishingAgent:
         self.alerts = alerts
 
     def _build_publishers(self) -> list[PlatformPublisher]:
+        publishers: list[PlatformPublisher] = []
+        if self.settings.resolve_secret("youtube_refresh_token"):
+            publishers.append(YouTubePublisher(self.settings))
+        if self.settings.resolve_secret("ig_long_lived_token") and self.settings.resolve_secret("ig_user_id"):
+            publishers.append(InstagramPublisher(self.settings))
+        if (
+            self.settings.resolve_secret("tiktok_refresh_token")
+            or self.settings.resolve_secret("tiktok_audited_scheduler_key")
+        ):
+            publishers.append(build_tiktok_publisher(self.settings))
+        return publishers
         return [
             YouTubePublisher(self.settings),
             InstagramPublisher(self.settings),
