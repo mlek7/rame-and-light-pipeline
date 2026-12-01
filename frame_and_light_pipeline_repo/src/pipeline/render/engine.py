@@ -85,6 +85,8 @@ def render_video_deterministic(
         "6M",
         "-bufsize",
         "12M",
+        "-vf",
+        "scale=in_range=full:out_range=tv,format=yuv420p",
         "-pix_fmt",
         "yuv420p",
         "-r",
