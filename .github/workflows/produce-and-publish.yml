@@ -1,13 +1,25 @@
-name: Produce, QA & Publish (2x Daily Europe/Athens)
+name: Frame & Light — Shorts (2x/day) + Long-Form (4x/week)
 
 on:
   schedule:
-    # 2x daily: 10:00 & 17:00 UTC = 12:00 & 19:00 Europe/Athens (winter) / 13:00 & 20:00 (summer)
+    # Short-form (YouTube Shorts + Instagram Reels): 2x DAILY
+    # 10:00 & 17:00 UTC = 12:00 & 19:00 Europe/Athens (winter) / 13:00 & 20:00 (summer)
     - cron: "0 10,17 * * *"
+    # Long-form (16:9 YouTube Documentary): 4x WEEKLY (Tue, Thu, Sat, Sun)
+    # 15:00 UTC = 17:00 Europe/Athens (winter) / 18:00 (summer)
+    - cron: "0 15 * * 2,4,6,0"
   workflow_dispatch:
     inputs:
+      content_type:
+        description: "Content to produce & publish"
+        type: choice
+        default: "both"
+        options:
+          - "both"
+          - "short"
+          - "longform"
       dry_run:
-        description: "Dry-run mode (renders MP4 + QA, zero live uploads)"
+        description: "Dry-run mode (unchecked = LIVE publish, checked = test render only)"
         type: boolean
         default: false
 
@@ -21,7 +33,7 @@ concurrency:
 jobs:
   produce_and_publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     if: ${{ vars.PIPELINE_ENABLED != 'false' }}
     steps:
       - name: Checkout repository
@@ -48,19 +60,27 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: "pip"
 
-      - name: Install pipeline & Chromium
+      - name: Install pipeline package & Chromium browser
         run: |
-          pip install -q ./frame_and_light_pipeline_repo google-genai
+          if [ -d "./frame_and_light_pipeline_repo" ]; then
+            pip install -q ./frame_and_light_pipeline_repo google-genai
+          else
+            pip install -q . google-genai
+          fi
           playwright install chromium
 
-      - name: Run Script -> Production -> QA -> Publish ($0.00 cap)
+      - name: Produce, QA & Publish Short-Form (YouTube Shorts + Instagram Reels)
+        if: >-
+          (github.event_name == 'schedule' && github.event.schedule == '0 10,17 * * *') ||
+          (github.event_name == 'workflow_dispatch' && (inputs.content_type == 'short' || inputs.content_type == 'both'))
         env:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || vars.DRY_RUN || 'false' }}
           STATE_BACKEND: local
           LOCAL_DATA_DIR: ./data
           OUTPUT_DIR: ./output
-          ASSETS_DIR: ./frame_and_light_pipeline_repo/assets
+          ASSETS_DIR: ${{ hashFiles('frame_and_light_pipeline_repo/assets/**') != '' && './frame_and_light_pipeline_repo/assets' || './assets' }}
           DAILY_SPEND_CAP_USD: "0.0"
           SYSTEM_ENABLED: ${{ vars.PIPELINE_ENABLED || 'true' }}
           AI_DISCLOSURE_ENABLED: "true"
@@ -69,6 +89,7 @@ jobs:
           TIKTOK_MODE: inbox_draft
           ALERT_BACKEND: gmail_smtp
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
@@ -79,15 +100,44 @@ jobs:
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
           TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          TIKTOK_AUDITED_SCHEDULER_URL: ${{ secrets.TIKTOK_AUDITED_SCHEDULER_URL }}
+          TIKTOK_AUDITED_SCHEDULER_KEY: ${{ secrets.TIKTOK_AUDITED_SCHEDULER_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_BUCKET: ${{ vars.SUPABASE_BUCKET || 'reels-staging' }}
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           GMAIL_SMTP_USER: ${{ secrets.GMAIL_SMTP_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-        run: photo-pipeline produce
+        run: |
+          photo-pipeline produce
 
-      - name: Upload MP4 & QA preview artifact (7 days)
+      - name: Produce, QA & Publish Long-Form 16:9 YouTube Documentary
+        if: >-
+          (github.event_name == 'schedule' && github.event.schedule == '0 15 * * 2,4,6,0') ||
+          (github.event_name == 'workflow_dispatch' && (inputs.content_type == 'longform' || inputs.content_type == 'both'))
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || vars.DRY_RUN || 'false' }}
+          STATE_BACKEND: local
+          LOCAL_DATA_DIR: ./data
+          OUTPUT_DIR: ./output
+          ASSETS_DIR: ${{ hashFiles('frame_and_light_pipeline_repo/assets/**') != '' && './frame_and_light_pipeline_repo/assets' || './assets' }}
+          DAILY_SPEND_CAP_USD: "0.0"
+          SYSTEM_ENABLED: ${{ vars.PIPELINE_ENABLED || 'true' }}
+          AI_DISCLOSURE_ENABLED: "true"
+          TTS_PROVIDER: auto
+          EDGE_TTS_VOICE: en-US-AndrewNeural
+          ALERT_BACKEND: gmail_smtp
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          GMAIL_SMTP_USER: ${{ secrets.GMAIL_SMTP_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: |
+          photo-pipeline longform
+
+      - name: Upload rendered MP4, Thumbnails, QA & Metadata artifacts (7-day retention)
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -95,6 +145,9 @@ jobs:
           path: |
             output/*/video.mp4
             output/*/cover.png
+            output/*/thumbnail.jpg
+            output/*/thumbnail.png
+            output/*/subtitles.ass
             output/*/qa_report.json
             output/*/timestamps.json
             output/*/metadata.json
@@ -102,14 +155,14 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Commit & push state branch
+      - name: Commit & push idempotent video state to state branch
         if: always()
         run: |
           if [ -d data/.git ] || [ -f data/.git ]; then
             cd data
             git add -A
             if ! git diff --cached --quiet; then
-              git commit -m "state: produce run #${{ github.run_number }}"
+              git commit -m "state: run #${{ github.run_number }} ($(date -u +%Y-%m-%d))"
               git push origin HEAD:state
             fi
           fi
