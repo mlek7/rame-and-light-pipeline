@@ -34,7 +34,7 @@ class ScriptAgent:
         self.guardrails.assert_system_enabled()
 
         api_key = self.settings.resolve_secret("gemini_api_key")
-        if api_key and not self.settings.dry_run:
+        if api_key:
             try:
                 return self._generate_with_gemini(topic, api_key, qa_feedback)
             except Exception as exc:
@@ -71,12 +71,13 @@ Rules:
 - Hook must land in the first 1.5 seconds (first 4-6 words).
 - Emotional, visual, non-tutorial storytelling.
 - Seamless loop ending: final sentence leads grammatically back into the opening hook.
-- Include 6-8 short caption_segments (en filled, el set to null for future Greek translation).
+- Include 6-7 short caption_segments, each with: segment_id ("seg_1", "seg_2"...), en (string), el (null), role ("hook"|"body"|"loop_payoff"), emphasis_words (array of 1-2 words).
 - Scenes MUST begin with "intro_sting", end with "loop_outro", and use 3 body templates from:
   aperture_iris, shutter_curtain, light_prism, thirds_grid, focal_depth, exposure_meter.
+  Each scene has: scene_id ("sc_1"...), template, segment_ids (list of seg_ids), params (object).
 - YouTube title must be under 95 characters, no clickbait spam.
 - Output ONLY valid JSON matching keys:
-  title, hook_text, loop_connector, caption_segments, scenes, metadata.
+  title, hook_text, loop_connector, caption_segments, scenes, metadata (with youtube_title, youtube_description, youtube_tags, instagram_caption, instagram_hashtags, tiktok_caption, tiktok_hashtags).
 """
         resp = client.models.generate_content(
             model=self.settings.gemini_model,
@@ -87,16 +88,34 @@ Rules:
             ),
         )
         raw = json.loads(resp.text or "{}")
-        segments = [CaptionSegment.model_validate(s) for s in raw["caption_segments"]]
-        scenes = []
-        for sc in raw["scenes"]:
+        segments: list[CaptionSegment] = []
+        for idx, s in enumerate(raw.get("caption_segments", [])):
+            if isinstance(s, dict):
+                s.setdefault("segment_id", f"seg_{idx + 1}")
+                s.setdefault("el", None)
+                s.setdefault("role", "hook" if idx == 0 else "loop_payoff" if idx == len(raw["caption_segments"]) - 1 else "body")
+                s.setdefault("emphasis_words", [])
+                segments.append(CaptionSegment.model_validate(s))
+
+        valid_templates = {
+            "intro_sting", "aperture_iris", "shutter_curtain", "light_prism",
+            "thirds_grid", "focal_depth", "exposure_meter", "loop_outro",
+        }
+        scenes: list[SceneCue] = []
+        for idx, sc in enumerate(raw.get("scenes", [])):
+            if not isinstance(sc, dict):
+                continue
+            sc.setdefault("scene_id", f"sc_{idx + 1}")
+            if sc.get("template") not in valid_templates:
+                sc["template"] = "exposure_meter"
             cue = SceneCue.model_validate(sc)
             cue.params = validate_template_params(cue.template, cue.params)
             scenes.append(cue)
 
-        meta = PlatformMetadata.model_validate(raw["metadata"])
-        meta.youtube_title = meta.youtube_title[:95].strip()
-        meta.contains_synthetic_media = self.settings.ai_disclosure_enabled
+        meta_raw = raw.get("metadata", {})
+        meta_raw["youtube_title"] = str(meta_raw.get("youtube_title", topic.title))[:95].strip()
+        meta_raw["contains_synthetic_media"] = self.settings.ai_disclosure_enabled
+        meta = PlatformMetadata.model_validate(meta_raw)
         full_text = " ".join(s.en.strip() for s in segments)
 
         return ScriptDocument(
@@ -272,7 +291,6 @@ Rules:
                 contains_synthetic_media=ai_flag,
             )
         else:
-            # Generic metaphor script builder for any researched topic (aperture, thirds, light, etc.)
             t_list = [t for t in topic.suggested_templates if t not in {"intro_sting", "loop_outro"}]
             while len(t_list) < 3:
                 t_list.append("exposure_meter")
