@@ -291,6 +291,7 @@ Rules:
                 contains_synthetic_media=ai_flag,
             )
         else:
+            # Generic metaphor script builder for any researched topic (aperture, thirds, light, etc.)
             t_list = [t for t in topic.suggested_templates if t not in {"intro_sting", "loop_outro"}]
             while len(t_list) < 3:
                 t_list.append("exposure_meter")

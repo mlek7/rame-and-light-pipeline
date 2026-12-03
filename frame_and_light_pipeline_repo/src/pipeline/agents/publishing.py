@@ -50,11 +50,6 @@ class PublishingAgent:
         ):
             publishers.append(build_tiktok_publisher(self.settings))
         return publishers
-        return [
-            YouTubePublisher(self.settings),
-            InstagramPublisher(self.settings),
-            build_tiktok_publisher(self.settings),
-        ]
 
     def publish_job(self, video_id: str, public_video_url: str | None = None) -> VideoJob:
         self.guardrails.assert_system_enabled()

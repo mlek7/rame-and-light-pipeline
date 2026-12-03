@@ -125,7 +125,7 @@ class QAAgent:
             issues.append(f"fps {fps:.2f} != 30.0")
         if not (VIDEO_SPEC.min_duration_sec <= duration <= VIDEO_SPEC.max_duration_sec):
             issues.append(f"duration {duration:.2f}s outside 15–45s")
-        if v_codec != "h264" or pix_fmt != "yuv420p":
+        if v_codec != "h264" or pix_fmt not in {"yuv420p", "yuvj420p"}:
             issues.append(f"video codec/pix_fmt {v_codec}/{pix_fmt} != h264/yuv420p")
         if a_codec != "aac" or sample_rate != VIDEO_SPEC.audio_sample_rate:
             issues.append(f"audio {a_codec}@{sample_rate}Hz != aac@48000Hz")

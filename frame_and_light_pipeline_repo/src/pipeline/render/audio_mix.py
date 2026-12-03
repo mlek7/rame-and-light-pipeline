@@ -141,7 +141,7 @@ def mix_and_master_audio(
         music_origin = f"asset:{music_track.name}"
     else:
         bg_source = output_wav.with_name("ambient_drone.wav")
-        synthesize_ambient_drone(bg_source, total_duration_sec)
+        synthesize_ambient_drone(bg_source, min(total_duration_sec, 16.0))
         music_origin = "procedural:warm_d_minor_drone"
 
     logger.info("Audio mix using background bed: %s", music_origin)

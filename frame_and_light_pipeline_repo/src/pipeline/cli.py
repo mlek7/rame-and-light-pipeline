@@ -20,10 +20,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "job",
-        choices=["run", "research", "produce", "analytics"],
+        choices=["run", "research", "produce", "analytics", "longform"],
         default="run",
         nargs="?",
-        help="Job to execute: 'run' (end-to-end), 'research', 'produce', or 'analytics'.",
+        help="Job to execute: 'run' (end-to-end Shorts), 'research', 'produce', 'analytics', or 'longform' (16:9 YouTube documentary).",
     )
     parser.add_argument(
         "--dry-run",
@@ -75,9 +75,17 @@ def main(argv: list[str] | None = None) -> int:
         overrides["edge_tts_voice"] = args.voice
 
     settings = load_settings(**overrides)
-    orch = PipelineOrchestrator(settings)
 
     try:
+        if args.job == "longform":
+            from pipeline.longform.pipeline import LongFormOrchestrator
+
+            lf_orch = LongFormOrchestrator(settings)
+            result = lf_orch.run()
+            print(json.dumps(result, indent=2, default=str))
+            return 0
+
+        orch = PipelineOrchestrator(settings)
         if args.job == "research":
             topics = orch.run_research()
             print(json.dumps([t.model_dump(mode="json") for t in topics], indent=2))

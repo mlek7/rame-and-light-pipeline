@@ -247,6 +247,7 @@ class ResearchAgent:
             from google import genai  # type: ignore
             from google.genai import types  # type: ignore
 
+            # Free RSS headlines provide real dated source URLs without paid Search Grounding!
             rss_items = _fetch_free_rss_inspiration()
             self.guardrails.check_and_record_spend("llm", 0.0)
             client = genai.Client(api_key=api_key)
@@ -302,6 +303,7 @@ Return ONLY a valid JSON array of {count} objects. Each object MUST have:
         existing_token_sets = [set(t.embedding_tokens) for t in existing]
         existing_titles = [t.title for t in existing]
 
+        # Prioritize fresh Gemini + free RSS topics when GEMINI_API_KEY is configured, then curated bank
         candidates = self._fetch_gemini_candidates(max_new_topics + 2, existing_titles)
         candidates.extend(CURATED_TOPIC_BANK)
 

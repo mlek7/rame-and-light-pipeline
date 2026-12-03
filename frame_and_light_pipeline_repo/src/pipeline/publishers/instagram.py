@@ -1,4 +1,4 @@
-"""Instagram Reels publisher via Meta Graph API (supports both EAA Facebook-Login & IGA Instagram-Login tokens)."""
+"""Instagram Reels publisher via Meta Graph API (2-step container + status polling + rate check)."""
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ class InstagramPublisher(PlatformPublisher):
         return ig_user_id.strip(), token.strip()
 
     def check_publishing_limit(self, ig_user_id: str, token: str) -> int:
+        """Query Meta's rolling 24h publish usage (official cap: 100/24h)."""
         base = self._graph_base(token)
         resp = httpx.get(
             f"{base}/{ig_user_id}/content_publishing_limit",
@@ -104,7 +105,7 @@ class InstagramPublisher(PlatformPublisher):
     def publish(self, request: PublishRequest) -> PublishResult:
         if not request.public_video_url:
             raise RuntimeError(
-                "Instagram Graph API requires a publicly reachable HTTPS video_url."
+                "Instagram Graph API requires a publicly reachable HTTPS video_url (e.g. GCS signed URL)."
             )
         ig_user_id, token = self._credentials()
         base = self._graph_base(token)
