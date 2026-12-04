@@ -1,0 +1,233 @@
+:root {
+  --bg: #141414;
+  --paper-dark: #1d1d1b;
+  --paper-light: #f5f5f0;
+  --ink: #f5f5f0;
+  --ink-dark: #141414;
+  --muted: #9a9a92;
+  --accent: #d95d39;
+  --accent-soft: #e88b6e;
+  --hairline: rgba(245, 245, 240, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Inter", "DejaVu Sans", "Liberation Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+
+#viewport {
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  /* Vox editorial drafting board: dark matte paper + subtle dot-matrix & blueprint grid */
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(rgba(245, 245, 240, 0.085) 1.4px, transparent 1.4px),
+    linear-gradient(to right, rgba(245, 245, 240, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(245, 245, 240, 0.03) 1px, transparent 1px),
+    radial-gradient(circle at 50% 42%, #1f1e1c 0%, #141414 72%, #0f0f0e 100%);
+  background-size: 36px 36px, 144px 144px, 144px 144px, 100% 100%;
+}
+
+/* Continuous subtle camera drift layer */
+#camera-rig {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 45%;
+  will-change: transform;
+}
+
+/* Editorial Vox magazine top rail strictly inside 9:16 safe zone */
+#hud-layer {
+  position: absolute;
+  left: 80px;
+  right: 80px;
+  top: 256px;
+  bottom: 406px;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.progress-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: rgba(245, 245, 240, 0.14);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+}
+
+.hud-top-meta {
+  position: absolute;
+  top: 18px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgba(245, 245, 240, 0.6);
+  text-transform: uppercase;
+}
+
+.hud-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hud-pill {
+  display: inline-block;
+  background: var(--accent);
+  color: var(--ink-dark);
+  padding: 3px 10px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+/* Main Vox visual collage / data-journalism stage */
+#scene-stage {
+  position: absolute;
+  left: 80px;
+  top: 320px;
+  width: 920px;
+  height: 820px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#scene-svg {
+  width: 920px;
+  height: 820px;
+  overflow: visible;
+}
+
+/* Vox archival figure caption strip below diagram */
+#scene-tag {
+  position: absolute;
+  left: 80px;
+  right: 80px;
+  top: 1112px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+  z-index: 15;
+}
+
+#scene-tag .fig-chip {
+  background: rgba(245, 245, 240, 0.12);
+  color: var(--ink);
+  padding: 4px 10px;
+  border-left: 4px solid var(--accent);
+}
+
+/* Strict 9:16 Safe-Zone Vox Kinetic Captions
+   Allowed: top >= 250px, bottom <= 1520px, left >= 80px, right <= 1000px
+   Placed at top: 1175px, height: 305px -> bottom <= 1480px (40px safety cushion) */
+#caption-safe-zone {
+  position: absolute;
+  left: 92px;
+  width: 896px;
+  top: 1175px;
+  height: 305px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 30;
+  overflow: hidden;
+}
+
+#caption-box {
+  max-width: 884px;
+  max-height: 290px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  column-gap: 14px;
+  row-gap: 12px;
+  text-align: center;
+  padding: 12px 14px;
+}
+
+.cap-word {
+  position: relative;
+  display: inline-block;
+  font-size: 54px;
+  font-weight: 800;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: rgba(245, 245, 240, 0.52);
+  padding: 2px 6px;
+  border-radius: 3px;
+  transform-origin: center bottom;
+}
+
+.cap-word.spoken {
+  color: var(--ink);
+}
+
+/* Signature Vox highlighter swipe on active spoken word */
+.cap-word.active {
+  background: var(--accent);
+  color: var(--ink-dark);
+  box-shadow: 4px 4px 0px rgba(0, 0, 0, 0.55);
+}
+
+.cap-word.emphasis:not(.active) {
+  border-bottom: 4px solid var(--accent);
+}
+
+/* Pre-baked subtle film grain shifted at 12fps */
+#grain-overlay {
+  position: absolute;
+  inset: -64px;
+  opacity: 0.042;
+  pointer-events: none;
+  z-index: 50;
+  background-repeat: repeat;
+}
+
+/* Crisp Vox paper-cut wipe transition */
+#transition-overlay {
+  position: absolute;
+  inset: 0;
+  background: #141414;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 40;
+}
