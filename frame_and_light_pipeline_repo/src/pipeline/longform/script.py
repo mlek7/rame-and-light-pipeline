@@ -1,4 +1,4 @@
-"""Long-form documentary Script Agent: 5-chapter (~4–6 min) Vox video essays via Gemini 3.8 Flash or rich offline script."""
+"""Long-form documentary Script Agent: magnetic cold-open hooks + 15 multi-beat visual cuts (~4–6 min)."""
 
 from __future__ import annotations
 
@@ -6,78 +6,263 @@ import json
 import logging
 
 from pipeline.config import PipelineSettings
-from pipeline.longform.models import LongFormChapter, LongFormScript, LongFormTopic
+from pipeline.longform.models import LongFormChapter, LongFormScript, LongFormTopic, ThumbnailConcept, VisualBeat
 from pipeline.ops.guardrails import Guardrails
 
 logger = logging.getLogger(__name__)
 
+VALID_STYLES = {
+    "cold_open_hook",
+    "full_bleed_cinematic",
+    "detail_zoom",
+    "archival_split",
+    "timeline_focus",
+    "stat_interrupt",
+    "quote_spotlight",
+    "outro_card",
+}
+
+
+def _build_default_beats(chapter: LongFormChapter, topic: LongFormTopic) -> list[VisualBeat]:
+    """Ensure every chapter has 5 distinct visual beats (~6-9s per cut) for high YouTube retention."""
+    q_base = chapter.wikimedia_query or topic.title
+    if chapter.chapter_num == 1:
+        return [
+            VisualBeat(
+                beat_style="cold_open_hook",
+                headline=chapter.heading.upper(),
+                callout_label="IMPOSSIBLE PHYSICS",
+                photo_query=q_base,
+                prefer_source="wikimedia",
+            ),
+            VisualBeat(
+                beat_style="detail_zoom",
+                headline=chapter.pull_quote,
+                callout_label="LOOK CLOSER",
+                photo_query=f"{q_base} close up archival detail",
+                prefer_source="wikimedia",
+            ),
+            VisualBeat(
+                beat_style="full_bleed_cinematic",
+                headline=chapter.heading,
+                callout_label=chapter.callout_label,
+                photo_query=f"{q_base} vintage photograph",
+                prefer_source="openverse",
+            ),
+            VisualBeat(
+                beat_style="stat_interrupt",
+                headline=chapter.pull_quote,
+                stat_value=chapter.year_badge,
+                callout_label="TURNING POINT",
+                photo_query=f"{topic.title} archival camera",
+                prefer_source="wikimedia",
+            ),
+            VisualBeat(
+                beat_style="archival_split",
+                headline=chapter.heading,
+                callout_label="THE MYSTERY",
+                photo_query=f"{topic.title} darkroom studio light",
+                prefer_source="openverse",
+            ),
+        ]
+    if chapter.chapter_num == 5:
+        return [
+            VisualBeat(
+                beat_style="full_bleed_cinematic",
+                headline=chapter.heading,
+                callout_label=chapter.callout_label,
+                photo_query=q_base,
+                prefer_source="openverse",
+            ),
+            VisualBeat(
+                beat_style="detail_zoom",
+                headline=chapter.pull_quote,
+                callout_label="MODERN PROOF",
+                photo_query=f"{topic.title} dramatic light close up",
+                prefer_source="openverse",
+            ),
+            VisualBeat(
+                beat_style="quote_spotlight",
+                headline=chapter.heading,
+                callout_label="THE LESSON",
+                photo_query=f"{topic.title} modern street photography",
+                prefer_source="openverse",
+            ),
+            VisualBeat(
+                beat_style="stat_interrupt",
+                headline=chapter.pull_quote,
+                stat_value="1 FRAME",
+                callout_label="INTENTION",
+                photo_query="photographer framing decisive moment light shadow",
+                prefer_source="openverse",
+            ),
+            VisualBeat(
+                beat_style="outro_card",
+                headline=chapter.heading,
+                callout_label="LOOK SLOWER",
+                photo_query="vintage 35mm film camera dramatic light",
+                prefer_source="openverse",
+            ),
+        ]
+
+    style_a = chapter.layout if chapter.layout in VALID_STYLES else "archival_split"
+    return [
+        VisualBeat(
+            beat_style=style_a,
+            headline=chapter.heading,
+            callout_label=chapter.callout_label,
+            photo_query=q_base,
+            prefer_source="wikimedia",
+        ),
+        VisualBeat(
+            beat_style="detail_zoom",
+            headline=chapter.pull_quote,
+            callout_label=chapter.year_badge,
+            photo_query=f"{q_base} close up light detail",
+            prefer_source="wikimedia",
+        ),
+        VisualBeat(
+            beat_style="full_bleed_cinematic",
+            headline=chapter.pull_quote,
+            callout_label=chapter.year_badge,
+            photo_query=f"{q_base} photography",
+            prefer_source="openverse",
+        ),
+        VisualBeat(
+            beat_style="stat_interrupt" if chapter.chapter_num % 2 == 0 else "quote_spotlight",
+            headline=chapter.pull_quote,
+            stat_value=chapter.year_badge,
+            callout_label=chapter.callout_label,
+            photo_query=f"{topic.title} monochrome light",
+            prefer_source="openverse",
+        ),
+        VisualBeat(
+            beat_style="timeline_focus",
+            headline=chapter.heading,
+            callout_label="WHAT HAPPENED NEXT",
+            photo_query=f"{topic.title} historical camera craft",
+            prefer_source="openverse",
+        ),
+    ]
 
 class LongFormScriptAgent:
     def __init__(self, settings: PipelineSettings, guardrails: Guardrails) -> None:
         self.settings = settings
         self.guardrails = guardrails
 
-    def generate(self, topic: LongFormTopic) -> LongFormScript:
+    def generate(self, topic: LongFormTopic, *, qa_feedback: list[str] | None = None) -> LongFormScript:
         api_key = self.settings.resolve_secret("gemini_api_key")
         if api_key:
             try:
-                return self._generate_with_gemini(topic, api_key)
+                script = self._generate_with_gemini(topic, api_key, qa_feedback=qa_feedback)
+                return self._ensure_v8_fields(script, topic)
             except Exception as exc:
                 logger.warning("Gemini long-form script failed (%s); using editorial fallback.", exc)
-        return self._generate_fallback_script(topic)
+        return self._ensure_v8_fields(self._generate_fallback_script(topic), topic)
 
-    def _generate_with_gemini(self, topic: LongFormTopic, api_key: str) -> LongFormScript:
+    @staticmethod
+    def _clean_thumb_headline(text: str, max_words: int = 4) -> str:
+        words = [w.strip(",:;—-") for w in text.strip().split() if w.strip(",:;—-")]
+        picked = words[:max_words]
+        while len(picked) > 2 and picked[-1].lower() in {"and", "or", "of", "the", "a", "an", "in", "to", "for"}:
+            picked.pop()
+        return " ".join(picked).upper() or "PHOTOGRAPHY HISTORY"
+
+    def _ensure_v8_fields(self, script: LongFormScript, topic: LongFormTopic) -> LongFormScript:
+        if len(script.thumbnail_variants) < 3:
+            base_hl = self._clean_thumb_headline(script.thumbnail_headline or topic.title)
+            base_k = (script.thumbnail_kicker or topic.era[:22]).upper()
+            alt_hl = self._clean_thumb_headline(script.chapters[0].heading if script.chapters else base_hl)
+            alt_hl2 = self._clean_thumb_headline(script.chapters[2].heading if len(script.chapters) > 2 else base_hl)
+            script.thumbnail_variants = [
+                ThumbnailConcept(variant_id="v1_hero", variant_style="full_bleed_hero", headline=base_hl, kicker=base_k, beat_index=0),
+                ThumbnailConcept(variant_id="v2_split", variant_style="dramatic_split", headline=alt_hl, kicker=topic.era.split("—")[0].strip().upper()[:18], beat_index=1),
+                ThumbnailConcept(variant_id="v3_focus", variant_style="editorial_focus", headline=alt_hl2, kicker="DOCUMENTARY", beat_index=2),
+            ]
+        if not script.evidence_claims:
+            script.evidence_claims = [
+                f"{ch.year_badge}: {ch.heading} — {ch.pull_quote}" for ch in script.chapters[:5]
+            ]
+        return script
+
+    def _generate_with_gemini(self, topic: LongFormTopic, api_key: str, *, qa_feedback: list[str] | None = None) -> LongFormScript:
         from google import genai  # type: ignore
         from google.genai import types  # type: ignore
 
         self.guardrails.check_and_record_spend("llm", 0.0)
         client = genai.Client(api_key=api_key)
         prompt = f"""
-You are the lead writer for "{self.settings.brand_name}", a Vox-style YouTube documentary channel about photography history, iconic photographers, and visual storytelling concepts.
+You are the lead documentary director for "{self.settings.brand_name}", a high-retention Vox / Johnny Harris style YouTube channel about photography history, famous photographers, and visual storytelling.
 
-Write an engrossing 4.5-to-6-minute YouTube documentary script (~680 to 820 total words across 5 chapters) on:
+Write an unforgettable 4.5-to-6-minute YouTube documentary script (~680 to 820 words across 5 chapters) on:
 Title: {topic.title}
 Era: {topic.era}
 Summary: {topic.summary}
-Suggested Wikimedia queries: {topic.wikimedia_queries}
+Suggested archival queries: {topic.wikimedia_queries}
+QA fixes required from prior attempt: {qa_feedback or 'None'}
 
-Structure (EXACTLY 5 chapters):
-- Chapter 1 (layout: "title_card"): Magnetic 20-second hook + visual mystery (~110 words)
-- Chapter 2 (layout: "archival_split"): Historical origin / turning point (~160 words)
-- Chapter 3 (layout: "timeline_focus"): The breakthrough technique, philosophy, or human story (~170 words)
-- Chapter 4 (layout: "quote_spotlight"): Why it changed how humans see the world forever (~160 words)
-- Chapter 5 (layout: "outro_card"): Modern takeaway for everyday photographers + thoughtful sign-off (~110 words)
+RETENTION & HOOK ENGINEERING RULES:
+1. COLD-OPEN MYSTERY HOOK (First 15 seconds of Chapter 1): Start IN MEDIAS RES with an impossible contradiction, jaw-dropping mystery, or high-stakes visual surprise! NEVER start with a sleepy textbook biography ("In 1826, photography was invented..."). Make the viewer NEED to know what happened next!
+2. EVERY CHAPTER MUST HAVE 5 DISTINCT VISUAL BEATS ("beats" array of 5 objects -> 25 total visual cuts across the video, ~6-9s per visual cut):
+   - Each beat has: beat_style, headline (< 9 words), callout_label (2-4 uppercase words), stat_value (short big stat like "8 HOURS" or "150,000" or "1936" when beat_style is "stat_interrupt", else ""), photo_query (a vivid, concrete 1-sentence photorealistic AI image generation prompt depicting THAT exact narrative moment—subject, historical period lighting, camera composition, mood, ZERO text inside image!), prefer_source ("wikimedia" | "openverse").
+   - Chapter 1 Beat 1 MUST use beat_style: "cold_open_hook" with a punchy curiosity headline (e.g. "TWO OPPOSITE SUNS IN ONE PHOTO").
+   - Mix beat_styles across beats: "cold_open_hook", "full_bleed_cinematic", "detail_zoom", "archival_split", "timeline_focus", "stat_interrupt", "quote_spotlight", "outro_card". End Chapters 1-4 with an open-loop curiosity bridge into the next chapter; ban finalizing phrases like "in conclusion" or "to summarize".
+3. STRUCTURE (5 Chapters):
+   - Ch 1 (~120w): Visceral cold-open mystery + visual proof
+   - Ch 2 (~160w): The hidden world right before the breakthrough
+   - Ch 3 (~170w): The obsessive craft, accident, or human turning point
+   - Ch 4 (~160w): How it permanently rewired how humans see
+   - Ch 5 (~110w): Practical modern lesson for today's photographer + crisp sign-off
 
-Tone: Warm, cinematic, historically accurate, vivid, zero clichés, zero robotic filler.
 Return ONLY valid JSON with keys:
 - youtube_title (< 90 chars, high-curiosity editorial title)
-- thumbnail_headline (3-5 punchy uppercase words, e.g. "THE 8-HOUR PHOTOGRAPH")
+- thumbnail_headline (3-4 punchy uppercase words)
 - thumbnail_kicker (2-4 uppercase words, e.g. "FRANCE • 1826")
 - youtube_description_intro (2-3 crisp sentences)
-- youtube_tags (list of 8-12 relevant photography tags)
-- timeline_years (list of 4-5 key year strings e.g. ["1826", "1839", "1888", "1925", "TODAY"])
-- chapters: list of 5 objects with keys: chapter_num (1..5), heading, year_badge, narration, pull_quote (< 14 words), callout_label (2-4 uppercase words), layout, wikimedia_query
+- youtube_tags (list of 8-12 relevant tags)
+- timeline_years (list of 5 key year strings)
+- evidence_claims: list of 5 concrete verifiable factual claims (dates, names, historical facts grounded in sources)
+- chapters: list of 4 to 6 objects (5 preferred) with keys: chapter_num (1..5), heading, year_badge, narration, pull_quote (< 14 words), callout_label, layout, wikimedia_query, beats (list of 5 VisualBeat objects)
 """
         resp = client.models.generate_content(
             model=self.settings.gemini_model,
             contents=prompt,
-            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.7),
+            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.74),
         )
         raw = json.loads(resp.text or "{}")
-        valid_layouts = {"title_card", "archival_split", "timeline_focus", "quote_spotlight", "outro_card"}
-        default_layouts = ["title_card", "archival_split", "timeline_focus", "quote_spotlight", "outro_card"]
+        default_layouts = ["cold_open_hook", "archival_split", "timeline_focus", "quote_spotlight", "outro_card"]
         chapters: list[LongFormChapter] = []
         for idx, ch in enumerate(raw.get("chapters", [])):
             if not isinstance(ch, dict):
                 continue
             ch.setdefault("chapter_num", idx + 1)
-            if ch.get("layout") not in valid_layouts:
+            if ch.get("layout") not in VALID_STYLES:
                 ch["layout"] = default_layouts[min(idx, len(default_layouts) - 1)]
             ch.setdefault("year_badge", topic.era.split("—")[0].strip())
             ch.setdefault("pull_quote", ch.get("heading", topic.title))
             ch.setdefault("callout_label", "ARCHIVAL STUDY")
-            ch.setdefault("wikimedia_query", topic.wikimedia_queries[idx % max(1, len(topic.wikimedia_queries))] if topic.wikimedia_queries else topic.title)
-            chapters.append(LongFormChapter.model_validate(ch))
+            ch.setdefault(
+                "wikimedia_query",
+                topic.wikimedia_queries[idx % max(1, len(topic.wikimedia_queries))] if topic.wikimedia_queries else topic.title,
+            )
+
+            parsed_beats: list[VisualBeat] = []
+            for b_idx, b in enumerate(ch.get("beats", [])[:5]):
+                if not isinstance(b, dict):
+                    continue
+                if b.get("beat_style") not in VALID_STYLES:
+                    b["beat_style"] = "cold_open_hook" if (idx == 0 and b_idx == 0) else "full_bleed_cinematic"
+                if b.get("prefer_source") not in {"wikimedia", "openverse"}:
+                    b["prefer_source"] = "wikimedia" if b_idx == 0 else "openverse"
+                b.setdefault("headline", ch["heading"])
+                b.setdefault("callout_label", ch["callout_label"])
+                b.setdefault("photo_query", ch["wikimedia_query"])
+                parsed_beats.append(VisualBeat.model_validate(b))
+
+            ch["beats"] = []
+            chapter_obj = LongFormChapter.model_validate(ch)
+            chapter_obj.beats = parsed_beats if len(parsed_beats) >= 4 else _build_default_beats(chapter_obj, topic)
+            chapters.append(chapter_obj)
 
         if len(chapters) < 3:
             raise ValueError("Gemini returned fewer than 3 chapters.")
@@ -91,44 +276,92 @@ Return ONLY valid JSON with keys:
             youtube_tags=list(raw.get("youtube_tags", ["photography history", "visual storytelling", "frame and light"]))[:14],
             timeline_years=[str(y) for y in raw.get("timeline_years", ["1826", "1839", "1888", "1925", "TODAY"])][:5],
             chapters=chapters,
+            evidence_claims=[str(c) for c in raw.get('evidence_claims', [])][:8],
             source_urls=topic.source_urls,
         )
 
     def _generate_fallback_script(self, topic: LongFormTopic) -> LongFormScript:
-        """Rich, historically accurate 5-chapter Vox documentary script for dry-run / offline runs."""
+        """High-retention cold-open 5-chapter / 15-beat Vox documentary fallback."""
         if "1826" in topic.era or "8-hour" in topic.slug:
             chapters = [
                 LongFormChapter(
                     chapter_num=1,
-                    heading="Trapping a Shadow",
+                    heading="The Impossible Shadow",
                     year_badge="1826",
-                    layout="title_card",
-                    callout_label="SAINT-LOUP-DE-VARENNES",
-                    pull_quote="Before 1826, every image in human history vanished the second the light faded.",
+                    layout="cold_open_hook",
+                    callout_label="IMPOSSIBLE PHYSICS",
+                    pull_quote="Sunlight is hitting BOTH opposite walls in this photo at the exact same moment.",
                     wikimedia_query="View from the Window at Le Gras",
                     narration=(
-                        "Look closely at this ghostly, grainy plate of rooftops in eastern France. "
-                        "Today, you can snap a razor-sharp photograph in a thousandth of a second without even thinking. "
-                        "Yet in the summer of 1826, capturing this single quiet view outside a farmhouse window took at least eight hours of blazing sunlight. "
-                        "Look at both sides of the courtyard walls: the sun moved so far across the sky during the exposure that shadows appear on opposite sides at the exact same moment. "
-                        "This is View from the Window at Le Gras—the oldest surviving camera photograph in human history, and the day humanity finally learned how to freeze time."
+                        "Look closely at the two courtyard walls in this ghostly 200-year-old plate. "
+                        "Sunlight is shining on BOTH opposite sides at the exact same time—something that should be physically impossible. "
+                        "Today your phone captures a razor-sharp shot in a thousandth of a second without thinking. "
+                        "Yet in the summer of 1826, capturing this single quiet French rooftop took at least eight brutal hours of blazing sunlight—so long that the sun crossed the entire sky while the lens stayed open. "
+                        "This is View from the Window at Le Gras: the oldest surviving photograph on Earth, and the wild accident that finally trapped time."
                     ),
+                    beats=[
+                        VisualBeat(
+                            beat_style="cold_open_hook",
+                            headline="TWO SUNS IN ONE IMPOSSIBLE PHOTO",
+                            callout_label="LOOK AT BOTH WALLS",
+                            photo_query="View from the Window at Le Gras",
+                            prefer_source="wikimedia",
+                        ),
+                        VisualBeat(
+                            beat_style="stat_interrupt",
+                            headline="One single exposure—so long the sun crossed the entire sky.",
+                            stat_value="8 HOURS",
+                            callout_label="SUMMER • 1826",
+                            photo_query="sunlight courtyard shadow old french stone building",
+                            prefer_source="openverse",
+                        ),
+                        VisualBeat(
+                            beat_style="full_bleed_cinematic",
+                            headline="The oldest surviving camera photograph in human history.",
+                            callout_label="SAINT-LOUP-DE-VARENNES",
+                            photo_query="french countryside stone rooftops vintage morning light",
+                            prefer_source="openverse",
+                        ),
+                    ],
                 ),
                 LongFormChapter(
                     chapter_num=2,
                     heading="The Dark Room Before Film",
-                    year_badge="1500s–1800",
+                    year_badge="1500s",
                     layout="archival_split",
                     callout_label="CAMERA OBSCURA",
-                    pull_quote="People knew how to project reality centuries before they knew how to keep it.",
-                    wikimedia_query="Camera obscura Kircher engraving",
+                    pull_quote="Humans knew how to project reality 300 years before they knew how to keep it.",
+                    wikimedia_query="Camera obscura pinhole projection",
                     narration=(
-                        "Long before cameras existed, astronomers and painters already knew a startling optical secret. "
-                        "Poke a tiny pinhole into the wall of a completely dark room, and the entire sunlit street outside projects upside down onto the opposite wall in full living color. "
-                        "Renaissance artists called it the camera obscura—literally, dark chamber. "
-                        "For three hundred years, painters traced those shimmering projections by hand, longing for a chemical surface that could catch light by itself. "
-                        "Every early experiment ended in heartbreak: silver salts darkened in the sun, only to turn completely black the moment anyone tried to look at the image in daylight."
+                        "Here is the strange twist most people never hear: the camera existed three hundred years before the photograph. "
+                        "Poke a tiny pinhole into the wall of a pitch-black room, and the sunlit street outside projects upside down across the opposite wall in living, moving color. "
+                        "Renaissance artists called it the camera obscura—literally, dark chamber—and spent centuries tracing those shimmering projections by hand. "
+                        "Every early chemistry experiment ended in heartbreak: silver salts darkened in sunlight, then turned completely pitch-black the second anyone opened a window to admire their work."
                     ),
+                    beats=[
+                        VisualBeat(
+                            beat_style="archival_split",
+                            headline="The Dark Room Before Film",
+                            callout_label="CAMERA OBSCURA",
+                            photo_query="dark room window beam of sunlight dust rays",
+                            prefer_source="openverse",
+                        ),
+                        VisualBeat(
+                            beat_style="stat_interrupt",
+                            headline="For three centuries, painters traced projected light—and watched it vanish.",
+                            stat_value="300 YRS",
+                            callout_label="THE MISSING HALF",
+                            photo_query="renaissance artist sketch oil painting studio light",
+                            prefer_source="openverse",
+                        ),
+                        VisualBeat(
+                            beat_style="full_bleed_cinematic",
+                            headline="Every silver-salt print turned pitch-black the instant daylight touched it.",
+                            callout_label="CHEMICAL HEARTBREAK",
+                            photo_query="vintage glass chemistry bottles darkroom moody",
+                            prefer_source="openverse",
+                        ),
+                    ],
                 ),
                 LongFormChapter(
                     chapter_num=3,
@@ -139,12 +372,35 @@ Return ONLY valid JSON with keys:
                     pull_quote="Niépce called his invention heliography—literally, sun writing.",
                     wikimedia_query="Joseph Nicephore Niepce",
                     narration=(
-                        "Enter Nicéphore Niépce, a quiet French inventor who could barely draw, yet dreamed of copying etchings automatically. "
-                        "Instead of fragile silver paper, Niépce coated a polished pewter plate with bitumen of Judea—a naturally occurring asphalt that hardens wherever sunlight strikes it. "
-                        "He slid that sticky plate into a wooden box camera perched at his upstairs window and opened the lens. "
-                        "Hour after hour, bright rooftops baked the asphalt solid while dark shadows stayed soft. "
-                        "After rinsing the plate in a bath of lavender oil and white petroleum, the soft shadows washed away—leaving behind a permanent landscape etched purely by daylight."
+                        "Enter Nicéphore Niépce, a stubborn French inventor who couldn't draw well enough to make his own prints. "
+                        "Instead of fragile silver paper, Niépce smeared a polished pewter sheet with bitumen of Judea—a tarry natural asphalt that hardens wherever sunlight hits it. "
+                        "He slid that sticky metal plate into a wooden box camera at his upstairs window and waited all day. "
+                        "Bright rooftops baked the asphalt solid while dark shadows stayed soft. "
+                        "When he washed the plate in lavender oil and petroleum, the soft shadows dissolved away—leaving a permanent landscape carved purely by daylight."
                     ),
+                    beats=[
+                        VisualBeat(
+                            beat_style="timeline_focus",
+                            headline="Asphalt, Lavender Oil, and Pewter",
+                            callout_label="NICÉPHORE NIÉPCE",
+                            photo_query="Joseph Nicephore Niepce",
+                            prefer_source="wikimedia",
+                        ),
+                        VisualBeat(
+                            beat_style="full_bleed_cinematic",
+                            headline="Sticky bitumen asphalt hardened wherever bright sunlight struck the metal.",
+                            callout_label="SUN WRITING",
+                            photo_query="antique wooden bellows camera brass lens",
+                            prefer_source="openverse",
+                        ),
+                        VisualBeat(
+                            beat_style="quote_spotlight",
+                            headline="A Bath of Lavender Oil",
+                            callout_label="HELIOGRAPHY",
+                            photo_query="darkroom developing tray monochrome vintage print",
+                            prefer_source="openverse",
+                        ),
+                    ],
                 ),
                 LongFormChapter(
                     chapter_num=4,
@@ -155,11 +411,35 @@ Return ONLY valid JSON with keys:
                     pull_quote="From this day, painting is dead—declared a stunned Paris painter in 1839.",
                     wikimedia_query="Daguerreotype camera",
                     narration=(
-                        "Niépce partnered with theatrical designer Louis Daguerre, but died in 1833 before the world ever saw his breakthrough. "
-                        "Daguerre kept pushing the chemistry forward, discovering that mercury vapor could reveal a latent image on silver-plated copper in minutes instead of hours. "
-                        "When the French government bought the patent in 1839 and gifted the Daguerreotype free to the world, portrait studios exploded across Paris, London, and New York overnight. "
-                        "For the first time in history, ordinary families—not just kings and nobles—could hold a mirror with a memory in the palm of their hand."
+                        "Niépce teamed up with Parisian theater designer Louis Daguerre, yet died in 1833 before the world ever knew his name. "
+                        "Daguerre pushed the chemistry further, discovering that heated mercury vapor could develop an invisible image on silver-plated copper in minutes instead of hours. "
+                        "In 1839, the French government bought the secret and gave the Daguerreotype free to humanity. "
+                        "Overnight, portrait studios erupted across Paris, London, and New York—for the first time in history, ordinary families could hold a mirror with a memory."
                     ),
+                    beats=[
+                        VisualBeat(
+                            beat_style="archival_split",
+                            headline="Daguerre and the Silver Mirror",
+                            callout_label="THE DAGUERREOTYPE",
+                            photo_query="Daguerreotype camera",
+                            prefer_source="wikimedia",
+                        ),
+                        VisualBeat(
+                            beat_style="stat_interrupt",
+                            headline="France bought the patent and gifted photography free to the entire world.",
+                            stat_value="1839",
+                            callout_label="GIFT TO HUMANITY",
+                            photo_query="Louis Daguerre portrait",
+                            prefer_source="wikimedia",
+                        ),
+                        VisualBeat(
+                            beat_style="full_bleed_cinematic",
+                            headline="A mirror with a memory—ordinary people saw their own faces preserved forever.",
+                            callout_label="FIRST PORTRAIT ERA",
+                            photo_query="19th century daguerreotype portrait vintage",
+                            prefer_source="wikimedia",
+                        ),
+                    ],
                 ),
                 LongFormChapter(
                     chapter_num=5,
@@ -168,25 +448,48 @@ Return ONLY valid JSON with keys:
                     layout="outro_card",
                     callout_label="LOOK SLOWER",
                     pull_quote="Every camera in your pocket still runs on a dark room and a patient sliver of light.",
-                    wikimedia_query="Leica camera vintage",
+                    wikimedia_query="vintage Leica rangefinder camera",
                     narration=(
-                        "Two centuries later, our sensors capture forty-eight megapixels in a heartbeat, yet the core magic hasn't changed at all. "
-                        "Every photograph you take is still a miniature camera obscura—a controlled moment where light writes onto a surface that refuses to forget. "
-                        "Niépce had eight hours to ask whether a single window view was worth remembering. "
-                        "Next time you raise your camera or phone, steal just three extra seconds before you press the shutter. "
-                        "Watch where the light falls, notice what fades into shadow, and ask what deserves to stay. "
+                        "Two centuries later, our phones shoot forty-eight megapixels in a blink, yet nothing about the soul of photography has changed. "
+                        "Every photo you take is still a miniature dark room letting light write onto a surface that refuses to forget. "
+                        "Niépce had eight hours to decide if one window view deserved to survive. "
+                        "Next time you raise your camera, steal just three quiet seconds before pressing the shutter—watch the shadows, notice the edges, and decide what deserves to stay. "
                         "Subscribe to Frame and Light for more stories from the history and craft of seeing."
                     ),
+                    beats=[
+                        VisualBeat(
+                            beat_style="full_bleed_cinematic",
+                            headline="Two centuries later, every phone is still a miniature dark room.",
+                            callout_label="1826 → TODAY",
+                            photo_query="street photographer holding camera golden hour light",
+                            prefer_source="openverse",
+                        ),
+                        VisualBeat(
+                            beat_style="stat_interrupt",
+                            headline="Steal three extra seconds before pressing the shutter—watch your frames transform.",
+                            stat_value="3 SEC",
+                            callout_label="TRY THIS TODAY",
+                            photo_query="dramatic window light shadow minimalist room photography",
+                            prefer_source="openverse",
+                        ),
+                        VisualBeat(
+                            beat_style="outro_card",
+                            headline="Why That 8-Hour Frame Still Matters",
+                            callout_label="LOOK SLOWER",
+                            photo_query="vintage Leica camera closeup moody",
+                            prefer_source="openverse",
+                        ),
+                    ],
                 ),
             ]
             return LongFormScript(
                 topic_id=topic.topic_id,
-                youtube_title="The 8-Hour Photo That Invented Photography (1826)",
+                youtube_title="The Impossible 8-Hour Photo That Invented Photography (1826)",
                 thumbnail_headline="THE 8-HOUR PHOTOGRAPH",
                 thumbnail_kicker="FRANCE • 1826",
                 youtube_description_intro=(
-                    "In 1826, French inventor Nicéphore Niépce aimed a wooden camera obscura out an upstairs window "
-                    "and left the shutter open for eight hours—creating the oldest surviving photograph in history."
+                    "Look closely at the oldest surviving photograph on Earth: sunlight hits BOTH opposite walls at the exact same time. "
+                    "Here is the 8-hour chemical breakthrough that finally taught humanity how to freeze time."
                 ),
                 youtube_tags=[
                     "history of photography",
@@ -203,21 +506,22 @@ Return ONLY valid JSON with keys:
                 source_urls=topic.source_urls,
             )
 
-        # Generic 5-chapter documentary fallback for any other researched photographer/concept
+        # Generic high-retention multi-beat fallback for any other photographer / history / concept topic
         q = topic.wikimedia_queries or [topic.title]
         chapters = [
             LongFormChapter(
                 chapter_num=1,
-                heading="The Frame That Changed Everything",
+                heading="The Frame Nobody Expected",
                 year_badge=topic.era.split("—")[0].strip(),
-                layout="title_card",
-                callout_label=topic.subject_type.upper(),
+                layout="cold_open_hook",
+                callout_label="WHY THIS STILL WORKS",
                 pull_quote=topic.title,
                 wikimedia_query=q[0],
                 narration=(
-                    f"{topic.title}. {topic.summary} "
-                    "Most photography lessons drown you in menus, megapixels, and gear debates—yet the masters who shaped how we see barely cared about specs. "
-                    "In the next few minutes, we're stepping back into the darkroom and the streets to see why this chapter in photography history still transforms the way you frame a shot today."
+                    f"Why does a single frame from {topic.era.split('—')[0].strip()} still feel more alive than ninety-nine percent of modern photos? "
+                    f"{topic.summary} "
+                    "Today we drown in autofocus specs and megapixel charts—yet the masters who rewired how humans see broke every polite rule of their era. "
+                    "Stay for the next few minutes, because once you spot the hidden visual secret behind this story, you will never frame a photograph the same way again."
                 ),
             ),
             LongFormChapter(
@@ -229,9 +533,9 @@ Return ONLY valid JSON with keys:
                 pull_quote="Every visual revolution starts by breaking the polite rules of the previous decade.",
                 wikimedia_query=q[min(1, len(q) - 1)],
                 narration=(
-                    "To feel why this moment mattered, picture the photographic world right before it arrived. "
-                    "Images were rigid, posed, and weighed down by convention—treated more like stiff oil portraits than living slices of human breath. "
-                    "Photographers carried heavy equipment and waited for permission, missing the unguarded second right before or after someone noticed the lens."
+                    "To feel why this moment shocked people, picture photography right before it arrived. "
+                    "Frames were stiff, posed, and overly polite—treated like formal oil paintings instead of living slices of human breath. "
+                    "Most photographers stood too far back and waited for permission, missing the raw unguarded second right before someone noticed the lens."
                 ),
             ),
             LongFormChapter(
@@ -244,21 +548,21 @@ Return ONLY valid JSON with keys:
                 wikimedia_query=q[min(2, len(q) - 1)],
                 narration=(
                     f"{topic.summary} "
-                    "Instead of chasing sterile sharpness, the breakthrough came from trusting contrast, patience, and visual restraint. "
-                    "Notice how shadows carve depth, how negative space gives a subject room to breathe, and how waiting two seconds longer lets elements align into unmistakable geometry."
+                    "Instead of chasing sterile sharpness, the breakthrough came from trusting contrast, patience, and ruthless visual subtraction. "
+                    "Notice how deep shadows carve depth, how negative space gives a subject room to breathe, and how waiting two extra seconds lets chaos snap into unmistakable geometry."
                 ),
             ),
             LongFormChapter(
                 chapter_num=4,
-                heading="Why It Still Resonates",
+                heading="Why It Still Stops You Mid-Scroll",
                 year_badge="LEGACY",
                 layout="quote_spotlight",
                 callout_label="TIMELESS EYE",
                 pull_quote="Cameras age in five years; a way of seeing lasts a century.",
                 wikimedia_query=q[min(3, len(q) - 1)],
                 narration=(
-                    "Decades later, sensors have grown impossibly fast and lenses sharper than ever—yet the photographs that stop us mid-scroll still obey these exact emotional truths. "
-                    "When viewers feel a quiet ache or sudden curiosity looking at a frame, they are never admiring autofocus speed; they are responding to intentional light and human empathy."
+                    "Decades later, cameras are faster and sharper than ever—yet the rare photographs that actually make you pause obey these exact emotional truths. "
+                    "When a viewer feels a sudden ache or curiosity looking at a frame, they are never admiring sensor size; they are responding to deliberate light and human tension."
                 ),
             ),
             LongFormChapter(
@@ -270,12 +574,15 @@ Return ONLY valid JSON with keys:
                 pull_quote="Slow down, watch the edges of your frame, and wait for the light to speak.",
                 wikimedia_query=q[0],
                 narration=(
-                    "Next time you carry your camera—even just your phone—limit yourself to one focal length and watch how light moves across walls and faces before lifting the lens. "
-                    "Treat every frame like a short sentence where nothing extra belongs. "
-                    "Subscribe to Frame and Light as we explore the photographers, inventions, and ideas that taught the world how to see."
+                    "Next time you carry your camera or phone, lock yourself to one focal length and watch where shadows cut across walls before raising the lens. "
+                    "Strip out everything that doesn't earn its place in the rectangle. "
+                    "Subscribe to Frame and Light as we uncover the photographers, inventions, and ideas that taught the world how to see."
                 ),
             ),
         ]
+        for ch in chapters:
+            ch.beats = _build_default_beats(ch, topic)
+
         return LongFormScript(
             topic_id=topic.topic_id,
             youtube_title=topic.title[:92].strip(),

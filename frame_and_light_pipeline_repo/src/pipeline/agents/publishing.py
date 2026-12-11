@@ -101,7 +101,25 @@ class PublishingAgent:
                     pname,
                     PlatformPublishState(status=PlatformStatus.IN_PROGRESS, retries=current.retries),
                 )
-                result = publisher.publish(req)
+                if isinstance(publisher, YouTubePublisher):
+                    reconciled_id = publisher.reconcile_recent_upload(req.metadata.youtube_title)
+                    if reconciled_id:
+                        from pipeline.publishers.base import PublishResult
+                        result = PublishResult(
+                            platform="youtube",
+                            status=PlatformStatus.PUBLISHED,
+                            external_id=reconciled_id,
+                            mode="reconciled_existing",
+                            ai_disclosure_applied=req.ai_disclosure_enabled,
+                            details=f"https://youtube.com/shorts/{reconciled_id}",
+                        )
+                    else:
+                        result = publisher.publish(req, publish_at=self.settings.shortform_publish_at)
+                        if result.external_id:
+                            ver = publisher.verify_publication(result.external_id)
+                            job.remote_verified = bool(ver.get("verified", False))
+                else:
+                    result = publisher.publish(req)
                 self.store.update_platform_state(
                     video_id,
                     pname,
@@ -162,7 +180,8 @@ class PublishingAgent:
                     "endpoint": "POST https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
                     "title": job.script.metadata.youtube_title,
                     "containsSyntheticMedia": ai_disclosure,
-                    "privacyStatus": "public",
+                    "privacyStatus": "private" if self.settings.shortform_publish_at else "public",
+                    "publishAt": self.settings.shortform_publish_at,
                 },
                 "instagram": {
                     "endpoint": "POST https://graph.facebook.com/v23.0/{ig_user_id}/media -> media_publish",

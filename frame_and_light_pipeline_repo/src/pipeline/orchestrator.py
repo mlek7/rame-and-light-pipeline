@@ -15,7 +15,9 @@ from pipeline.agents.research import ResearchAgent
 from pipeline.agents.script import ScriptAgent
 from pipeline.config import PipelineSettings
 from pipeline.ops.alerts import AlertManager
+from pipeline.ops.governance import EvidenceRegistry
 from pipeline.ops.guardrails import Guardrails
+from pipeline.state.migrations import migrate_local_state
 from pipeline.state.models import Topic, VideoJob, VideoState
 from pipeline.state.store import StateStore, create_state_store
 
@@ -25,7 +27,9 @@ logger = logging.getLogger(__name__)
 class PipelineOrchestrator:
     def __init__(self, settings: PipelineSettings, store: StateStore | None = None) -> None:
         self.settings = settings
+        migrate_local_state(settings.local_data_dir)
         self.store = store or create_state_store(settings)
+        self.evidence_registry = EvidenceRegistry(settings.local_data_dir)
         self.alerts = AlertManager(settings, self.store)
         self.guardrails = Guardrails(settings, self.store, self.alerts)
 
@@ -41,7 +45,7 @@ class PipelineOrchestrator:
         return self.research_agent.run(max_new_topics=max_new_topics)
 
     def run_produce_and_publish(self, topic_id: str | None = None) -> VideoJob:
-        self.guardrails.assert_system_enabled()
+        self.guardrails.assert_pipeline_enabled("SHORT_FORM")
 
         topic: Topic | None = None
         if topic_id:
@@ -68,7 +72,16 @@ class PipelineOrchestrator:
         topic.status = "RESERVED"
         self.store.save_topic(topic)
 
-        job = existing_job or VideoJob(video_id=video_id, topic_id=topic.topic_id, state=VideoState.QUEUED)
+        job = existing_job or VideoJob(
+            video_id=video_id,
+            topic_id=topic.topic_id,
+            pipeline_type="SHORT_FORM",
+            config_version=self.settings.config_version,
+            state=VideoState.QUEUED,
+        )
+        if job.state in {VideoState.SCRIPTING, VideoState.PRODUCING, VideoState.QA_PENDING, VideoState.QA_RUNNING}:
+            logger.warning("Recovering interrupted SHORT_FORM job %s from state %s -> QUEUED", video_id, job.state)
+            job.state = VideoState.QUEUED
         self.store.save_video_job(job)
 
         work_dir = self.settings.output_dir / video_id
@@ -85,6 +98,12 @@ class PipelineOrchestrator:
             )
 
             script = self.script_agent.generate(topic, qa_feedback=qa_feedback)
+            self.evidence_registry.record_claims(
+                video_id=video_id,
+                pipeline_type="SHORT_FORM",
+                claims=topic.factual_anchors or [script.hook_text],
+                sources=script.source_urls,
+            )
 
             self.store.transition_video_state(
                 video_id,
@@ -160,7 +179,8 @@ class PipelineOrchestrator:
                 job = self.store.transition_video_state(
                     video_id,
                     expected_states={VideoState.QA_FAILED},
-                    new_state=VideoState.SKIPPED_ALERTED,
+                    new_state=VideoState.FAILED,
+                    mutate=lambda j, fb=qa_feedback: setattr(j, 'error_details', '; '.join(fb or [])),
                 )
                 self.alerts.send(
                     severity="CRITICAL",

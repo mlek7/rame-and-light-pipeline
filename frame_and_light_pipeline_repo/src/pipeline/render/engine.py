@@ -55,7 +55,7 @@ def render_video_deterministic(
     """Step stage.html frame-by-frame at 30fps and pipe lossless PNGs directly into FFmpeg."""
     fps = int(manifest.get("fps", VIDEO_SPEC.fps))
     total_frames = int(manifest["total_frames"])
-    cover_frame_idx = min(total_frames - 1, max(1, int(round(1.65 * fps))))
+    cover_frame_idx = min(total_frames - 1, max(1, int(round(0.65 * fps))))
 
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg_cmd = [
@@ -78,9 +78,9 @@ def render_video_deterministic(
         "-level",
         "4.1",
         "-preset",
-        "medium",
+        "fast",
         "-crf",
-        "21",
+        "20",
         "-maxrate",
         "6M",
         "-bufsize",
@@ -153,13 +153,22 @@ def render_video_deterministic(
                 if frame_idx > 0 and frame_idx % 200 == 0:
                     logger.info("Rendered %d/%d frames (%.0f%%)", frame_idx, total_frames, (frame_idx / total_frames) * 100)
 
-            context.close()
-            browser.close()
+            try:
+                context.close()
+            finally:
+                browser.close()
     finally:
-        ffmpeg_proc.stdin.close()
+        try:
+            ffmpeg_proc.stdin.close()
+        except Exception:
+            pass
 
     stderr_bytes = ffmpeg_proc.stderr.read() if ffmpeg_proc.stderr else b""
-    ret = ffmpeg_proc.wait()
+    try:
+        ret = ffmpeg_proc.wait(timeout=300)
+    except subprocess.TimeoutExpired:
+        ffmpeg_proc.kill()
+        raise RuntimeError("FFmpeg short-form render timed out after 300s.")
     if ret != 0:
         raise RuntimeError(f"FFmpeg render failed (code {ret}): {stderr_bytes.decode('utf-8', 'ignore')[-1200:]}")
 

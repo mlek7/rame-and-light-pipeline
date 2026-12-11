@@ -14,6 +14,7 @@ from pipeline.ops.alerts import AlertManager
 from pipeline.ops.guardrails import Guardrails
 from pipeline.state.models import (
     DailyAnalytics,
+    DailyOperationsReport,
     PlatformMetricSnapshot,
     PlatformStatus,
     VideoJob,
@@ -161,6 +162,7 @@ class AnalyticsAgent:
             snap = DailyAnalytics(
                 date=date_str,
                 video_id=job.video_id,
+                pipeline_type=job.pipeline_type,
                 templates_used=templates,
                 hook_style=job.script.hook_style,
                 youtube=yt_snap,
@@ -257,3 +259,113 @@ class AnalyticsAgent:
             report_dir.mkdir(parents=True, exist_ok=True)
             (report_dir / f"weekly_report_{week_str}.md").write_text(md, encoding="utf-8")
         return report
+
+    def sync_longform_analytics(self, date_str: str) -> list[DailyAnalytics]:
+        """Track Engine A (LONG_FORM) YouTube performance completely separately from Engine B (SHORT_FORM)."""
+        lf_file = self.settings.local_data_dir / "longform_videos.json"
+        if not lf_file.exists():
+            return []
+        import json as _json
+        records = _json.loads(lf_file.read_text(encoding="utf-8"))
+        saved: list[DailyAnalytics] = []
+        for vid, rec in records.items():
+            if not isinstance(rec, dict):
+                continue
+            ext_id = rec.get("remote_video_id") or (rec.get("publish_result") or {}).get("video_id")
+            yt_snap = self._pull_youtube_metrics(str(ext_id)) if ext_id else PlatformMetricSnapshot()
+            snap = DailyAnalytics(
+                date=date_str,
+                video_id=vid,
+                pipeline_type="LONG_FORM",
+                templates_used=["longform_documentary"],
+                hook_style="cold_open_documentary",
+                youtube=yt_snap,
+            )
+            self.store.save_daily_analytics(snap)
+            saved.append(snap)
+        return saved
+
+    def generate_daily_ops_report(self, report_dir: Path | None = None) -> DailyOperationsReport:
+        """Generate automated daily report covering BOTH independent engines."""
+        import json as _json
+
+        now = datetime.now(self._tz)
+        date_str = now.strftime("%Y-%m-%d")
+        self.sync_longform_analytics(date_str)
+
+        sf_jobs = self.store.list_video_jobs()
+        sf_completed = sum(1 for j in sf_jobs if j.state.value in {"PUBLISHED", "READY_TO_PUBLISH", "PARTIAL_PUBLISHED"})
+        sf_published = sum(1 for j in sf_jobs if j.state.value == "PUBLISHED")
+        sf_failed = sum(1 for j in sf_jobs if j.state.value in {"FAILED", "FAILED_ALERTED", "SKIPPED_ALERTED", "QA_FAILED"})
+        sf_qa_pass = sum(1 for j in sf_jobs if j.qa_history and j.qa_history[-1].passed)
+        sf_qa_fail = sum(1 for j in sf_jobs if j.qa_history and not j.qa_history[-1].passed)
+
+        lf_file = self.settings.local_data_dir / "longform_videos.json"
+        lf_records = _json.loads(lf_file.read_text(encoding="utf-8")) if lf_file.exists() else {}
+        lf_vals = [v for v in lf_records.values() if isinstance(v, dict)]
+        lf_completed = sum(1 for v in lf_vals if v.get("status") in {"PUBLISHED", "DRY_RUN_COMPLETE", "QA_PASSED"})
+        lf_published = sum(1 for v in lf_vals if v.get("status") == "PUBLISHED")
+        lf_failed = sum(1 for v in lf_vals if v.get("status") in {"FAILED", "QA_FAILED"})
+        lf_qa_pass = sum(1 for v in lf_vals if v.get("qa_passed") is True)
+        lf_qa_fail = sum(1 for v in lf_vals if v.get("qa_passed") is False)
+
+        api_errors: list[str] = []
+        for j in sf_jobs:
+            if j.error_details:
+                api_errors.append(f"SHORT_FORM/{j.video_id}: {j.error_details}")
+            for pname, pstate in j.platforms.items():
+                if pstate.last_error:
+                    api_errors.append(f"SHORT_FORM/{j.video_id}/{pname}: {pstate.last_error}")
+        for v in lf_vals:
+            if v.get("error_details"):
+                api_errors.append(f"LONG_FORM/{v.get('video_id')}: {v.get('error_details')}")
+
+        ledger = self.store.get_spend_ledger(date_str)
+        snaps = self.store.list_daily_analytics()
+        lf_views = sum(s.youtube.views for s in snaps if s.pipeline_type == "LONG_FORM")
+        sf_views = sum(s.youtube.views + s.instagram.views + s.tiktok.views for s in snaps if s.pipeline_type == "SHORT_FORM")
+        highlights = [
+            f"Engine A (LONG_FORM) total tracked YouTube views: {lf_views}",
+            f"Engine B (SHORT_FORM) total tracked cross-platform views: {sf_views}",
+        ]
+
+        md = (
+            f"# Frame & Light V8 — Daily Autonomous Operations Report ({date_str})\n\n"
+            f"## Engine A — Long-Form Documentaries\n"
+            f"- Completed: {lf_completed} | Published: {lf_published} | Failed: {lf_failed}\n"
+            f"- QA Passed: {lf_qa_pass} | QA Failed: {lf_qa_fail}\n\n"
+            f"## Engine B — Independent Vertical Shorts\n"
+            f"- Completed: {sf_completed} | Published: {sf_published} | Failed: {sf_failed}\n"
+            f"- QA Passed: {sf_qa_pass} | QA Failed: {sf_qa_fail}\n\n"
+            f"## Costs & Errors\n"
+            f"- Daily Spend: ${ledger.total_usd:.4f} (API calls: {ledger.calls_count})\n"
+            f"- Active Error Entries: {len(api_errors)}\n\n"
+            f"## Performance Highlights\n"
+            + "\n".join(f"- {h}" for h in highlights)
+            + "\n"
+        )
+        rep = DailyOperationsReport(
+            date=date_str,
+            short_form_topics_selected=len(self.store.list_topics()),
+            short_form_completed=sf_completed,
+            short_form_published=sf_published,
+            short_form_failed=sf_failed,
+            long_form_topics_selected=len(lf_vals),
+            long_form_completed=lf_completed,
+            long_form_published=lf_published,
+            long_form_failed=lf_failed,
+            qa_pass_count=sf_qa_pass + lf_qa_pass,
+            qa_fail_count=sf_qa_fail + lf_qa_fail,
+            api_errors=api_errors[:20],
+            daily_spend_usd=ledger.total_usd,
+            performance_highlights=highlights,
+            markdown_body=md,
+        )
+        ops_file = self.settings.local_data_dir / "daily_ops_reports.json"
+        existing_ops = _json.loads(ops_file.read_text(encoding="utf-8")) if ops_file.exists() else {}
+        existing_ops[date_str] = rep.model_dump(mode="json")
+        ops_file.write_text(_json.dumps(existing_ops, indent=2, default=str), encoding="utf-8")
+        if report_dir is not None:
+            report_dir.mkdir(parents=True, exist_ok=True)
+            (report_dir / f"daily_ops_report_{date_str}.md").write_text(md, encoding="utf-8")
+        return rep

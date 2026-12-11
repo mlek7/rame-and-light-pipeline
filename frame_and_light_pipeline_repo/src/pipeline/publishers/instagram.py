@@ -32,6 +32,42 @@ class InstagramPublisher(PlatformPublisher):
             raise RuntimeError("Missing IG_USER_ID or IG_LONG_LIVED_TOKEN.")
         return ig_user_id.strip(), token.strip()
 
+    def _resolve_ig_user_id(self, ig_user_id: str, token: str) -> str:
+        """If IG_USER_ID is a Facebook Page/User ID instead of an IG Business ID (178414...), resolve it automatically."""
+        if token.startswith("IGA") or ig_user_id.startswith("1784"):
+            return ig_user_id
+        base = self._graph_base(token)
+        # 1. Try treating IG_USER_ID as a Facebook Page ID -> page.instagram_business_account.id
+        try:
+            r = httpx.get(
+                f"{base}/{ig_user_id}",
+                params={"fields": "instagram_business_account", "access_token": token},
+                timeout=15.0,
+            )
+            if r.is_success:
+                ig_acc = (r.json().get("instagram_business_account") or {}).get("id")
+                if ig_acc:
+                    logger.info("Auto-resolved IG Business Account ID from Facebook Page ID.")
+                    return str(ig_acc)
+        except Exception:
+            pass
+        # 2. Fallback: look up me/accounts for the linked instagram_business_account
+        try:
+            r2 = httpx.get(
+                f"{base}/me/accounts",
+                params={"fields": "name,instagram_business_account", "access_token": token},
+                timeout=15.0,
+            )
+            if r2.is_success:
+                for page in r2.json().get("data", []):
+                    ig_acc = (page.get("instagram_business_account") or {}).get("id")
+                    if ig_acc:
+                        logger.info("Auto-resolved IG Business Account ID via /me/accounts (%s).", page.get("name", ""))
+                        return str(ig_acc)
+        except Exception:
+            pass
+        return ig_user_id
+
     def check_publishing_limit(self, ig_user_id: str, token: str) -> int:
         """Query Meta's rolling 24h publish usage (official cap: 100/24h)."""
         base = self._graph_base(token)
@@ -108,6 +144,7 @@ class InstagramPublisher(PlatformPublisher):
                 "Instagram Graph API requires a publicly reachable HTTPS video_url (e.g. GCS signed URL)."
             )
         ig_user_id, token = self._credentials()
+        ig_user_id = self._resolve_ig_user_id(ig_user_id, token)
         base = self._graph_base(token)
         self.check_publishing_limit(ig_user_id, token)
 

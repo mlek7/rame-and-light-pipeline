@@ -48,7 +48,7 @@ class YouTubePublisher(PlatformPublisher):
         return str(resp.json()["access_token"])
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=2, min=3, max=30))
-    def publish(self, request: PublishRequest) -> PublishResult:
+    def publish(self, request: PublishRequest, *, publish_at: str | None = None) -> PublishResult:
         access_token = self._get_access_token()
         title = request.metadata.youtube_title[:99].strip()
         video_bytes = request.video_path.read_bytes()
@@ -62,7 +62,8 @@ class YouTubePublisher(PlatformPublisher):
                 "defaultLanguage": "en",
             },
             "status": {
-                "privacyStatus": "public",
+                "privacyStatus": "private" if publish_at else "public",
+                **({"publishAt": publish_at} if publish_at else {}),
                 "selfDeclaredMadeForKids": False,
                 "containsSyntheticMedia": bool(request.ai_disclosure_enabled),
             },
@@ -117,6 +118,7 @@ class YouTubePublisher(PlatformPublisher):
         tags: list[str],
         ai_disclosure_enabled: bool = True,
         thumbnail_path: Path | None = None,
+        publish_at: str | None = None,
     ) -> dict[str, str | bool]:
         """Upload a 16:9 long-form documentary via resumable upload and optionally set custom thumbnail."""
         access_token = self._get_access_token()
@@ -132,7 +134,8 @@ class YouTubePublisher(PlatformPublisher):
                 "defaultLanguage": "en",
             },
             "status": {
-                "privacyStatus": "public",
+                "privacyStatus": "private" if publish_at else "public",
+                **({"publishAt": publish_at} if publish_at else {}),
                 "selfDeclaredMadeForKids": False,
                 "containsSyntheticMedia": bool(ai_disclosure_enabled),
             },
@@ -184,11 +187,15 @@ class YouTubePublisher(PlatformPublisher):
                     exc,
                 )
 
+        verified = self.verify_publication(yt_id, access_token=access_token)
         return {
             "video_id": yt_id,
             "url": url,
             "thumbnail_applied": thumbnail_applied,
             "ai_disclosure_applied": bool(ai_disclosure_enabled),
+            "scheduled_publish_at": publish_at or "",
+            "remote_verified": verified["verified"],
+            "remote_privacy": verified.get("privacy_status", "public"),
         }
 
     def set_thumbnail(self, video_id: str, thumbnail_path: Path, access_token: str | None = None) -> None:
@@ -211,3 +218,65 @@ class YouTubePublisher(PlatformPublisher):
             logger.warning("YouTube thumbnails.set error (%d): %s", resp.status_code, resp.text)
         resp.raise_for_status()
         logger.info("YouTube custom thumbnail set for video_id=%s", video_id)
+
+    def verify_publication(self, video_id: str, access_token: str | None = None) -> dict[str, str | bool]:
+        """Verify remote YouTube video publication status via videos.list (1 quota unit)."""
+        try:
+            token = access_token or self._get_access_token()
+            resp = httpx.get(
+                "https://www.googleapis.com/youtube/v3/videos",
+                params={"part": "status,snippet", "id": video_id},
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=20.0,
+            )
+            resp.raise_for_status()
+            items = resp.json().get("items") or []
+            if not items:
+                return {"verified": False, "privacy_status": "missing", "upload_status": "not_found"}
+            st = items[0].get("status", {})
+            return {
+                "verified": True,
+                "privacy_status": str(st.get("privacyStatus", "")),
+                "upload_status": str(st.get("uploadStatus", "")),
+                "publish_at": str(st.get("publishAt", "")),
+            }
+        except Exception as exc:
+            logger.warning("Remote YouTube publication verification failed for %s: %s", video_id, exc)
+            return {"verified": False, "privacy_status": "unknown", "upload_status": "error"}
+
+    def reconcile_recent_upload(self, title: str, access_token: str | None = None) -> str | None:
+        """Check authenticated channel's recent uploads before retrying to prevent duplicate uploads."""
+        clean_target = title[:99].strip().lower()
+        if not clean_target:
+            return None
+        try:
+            token = access_token or self._get_access_token()
+            ch_resp = httpx.get(
+                "https://www.googleapis.com/youtube/v3/channels",
+                params={"part": "contentDetails", "mine": "true"},
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=20.0,
+            )
+            ch_resp.raise_for_status()
+            items = ch_resp.json().get("items") or []
+            if not items:
+                return None
+            uploads_pl = items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+            pl_resp = httpx.get(
+                "https://www.googleapis.com/youtube/v3/playlistItems",
+                params={"part": "snippet", "playlistId": uploads_pl, "maxResults": "15"},
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=20.0,
+            )
+            pl_resp.raise_for_status()
+            for item in pl_resp.json().get("items") or []:
+                sn = item.get("snippet", {})
+                if str(sn.get("title", "")).strip().lower() == clean_target:
+                    vid = str(sn.get("resourceId", {}).get("videoId", ""))
+                    if vid:
+                        logger.info("Reconciled existing YouTube upload for %r -> video_id=%s", title, vid)
+                        return vid
+            return None
+        except Exception as exc:
+            logger.warning("YouTube upload reconciliation skipped (%s)", exc)
+            return None

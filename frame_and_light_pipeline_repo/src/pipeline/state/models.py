@@ -13,6 +13,9 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+PipelineType = Literal["LONG_FORM", "SHORT_FORM"]
+
+
 class VideoState(str, Enum):
     QUEUED = "QUEUED"
     SCRIPTING = "SCRIPTING"
@@ -25,6 +28,16 @@ class VideoState(str, Enum):
     PUBLISHED = "PUBLISHED"
     SKIPPED_ALERTED = "SKIPPED_ALERTED"
     FAILED_ALERTED = "FAILED_ALERTED"
+    TOPIC_SELECTED = "TOPIC_SELECTED"
+    RESEARCHED = "RESEARCHED"
+    SCRIPTED = "SCRIPTED"
+    ASSETS_READY = "ASSETS_READY"
+    AUDIO_READY = "AUDIO_READY"
+    RENDERED = "RENDERED"
+    QA_RUNNING = "QA_RUNNING"
+    QA_PASSED = "QA_PASSED"
+    FAILED = "FAILED"
+    DEFERRED = "DEFERRED"
 
 
 class PlatformStatus(str, Enum):
@@ -43,6 +56,10 @@ class SystemConfig(BaseModel):
     ai_disclosure_enabled: bool = True
     active_tts_provider: Literal["auto", "elevenlabs", "edge_tts"] = "auto"
     tiktok_mode: Literal["inbox_draft", "audited_scheduler"] = "inbox_draft"
+    longform_enabled: bool = True
+    shortform_enabled: bool = True
+    max_weekly_longform_publishes: int = 4
+    schema_version: int = 2
     updated_at: datetime = Field(default_factory=utc_now)
 
 
@@ -52,6 +69,9 @@ class RankingWeights(BaseModel):
     visual_metaphor_w: float = 0.35
     template_scores: dict[str, float] = Field(
         default_factory=lambda: {
+            "story_frame": 1.2,
+            "before_after": 1.2,
+            "stat_punch": 1.15,
             "aperture_iris": 1.0,
             "shutter_curtain": 1.0,
             "light_prism": 1.0,
@@ -92,6 +112,7 @@ class Topic(BaseModel):
     embedding_tokens: list[str] = Field(default_factory=list)
     source_urls: list[SourceRef]
     factual_anchors: list[str] = Field(default_factory=list)
+    pipeline_type: PipelineType = "SHORT_FORM"
     status: Literal["NEW", "RESERVED", "PRODUCED", "REJECTED"] = "NEW"
     created_at: datetime = Field(default_factory=utc_now)
 
@@ -116,6 +137,9 @@ class SceneCue(BaseModel):
     scene_id: str
     template: Literal[
         "intro_sting",
+        "story_frame",
+        "before_after",
+        "stat_punch",
         "aperture_iris",
         "shutter_curtain",
         "light_prism",
@@ -181,9 +205,62 @@ class PlatformPublishState(BaseModel):
     mode: str | None = None
 
 
+
+class EvidenceRecord(BaseModel):
+    """Structured verifiable factual claim linked to a credible source."""
+
+    claim_id: str
+    video_id: str
+    pipeline_type: PipelineType
+    claim_text: str
+    source_url: str
+    source_title: str
+    category: Literal["date", "person", "attribution", "event", "technical", "statistic", "quotation", "general"] = "general"
+    verified: bool = True
+    verified_at: datetime = Field(default_factory=utc_now)
+
+
+class AssetRecord(BaseModel):
+    """Governance record for every visual/audio asset with provenance & cross-pipeline isolation."""
+
+    asset_id: str
+    pipeline_type: PipelineType
+    video_id: str
+    scene_id: str
+    file_path: str
+    source_url: str = ""
+    creator: str = "Unknown"
+    source: str = "local"
+    license: str = "Public Domain / Editorial"
+    attribution: str = ""
+    ai_generated: bool = False
+    sha256: str = ""
+    width: int = 0
+    height: int = 0
+    validation_status: Literal["VALID", "INVALID", "DUPLICATE_BLOCKED", "CROSS_PIPELINE_BLOCKED"] = "VALID"
+    downloaded_at: datetime = Field(default_factory=utc_now)
+
+
+class MonetizationRiskReport(BaseModel):
+    """Automated YouTube Partner Program & policy-readiness risk audit (never guarantees monetization)."""
+
+    video_id: str
+    pipeline_type: PipelineType
+    risk_level: Literal["LOW", "MEDIUM", "HIGH"] = "LOW"
+    passed: bool = True
+    ai_disclosure_applied: bool = True
+    originality_similarity_max: float = 0.0
+    asset_provenance_verified: bool = True
+    checks: list[dict[str, Any]] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    audited_at: datetime = Field(default_factory=utc_now)
+
+
 class VideoJob(BaseModel):
     video_id: str
     topic_id: str
+    pipeline_type: PipelineType = "SHORT_FORM"
+    config_version: str = "v8.0"
     state: VideoState = VideoState.QUEUED
     attempt: int = 1
     script: ScriptDocument | None = None
@@ -196,6 +273,11 @@ class VideoJob(BaseModel):
             "tiktok": PlatformPublishState(),
         }
     )
+    error_details: str | None = None
+    execution_sec: float | None = None
+    scheduled_publish_at: str | None = None
+    remote_verified: bool = False
+    monetization_report: MonetizationRiskReport | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -209,11 +291,19 @@ class PlatformMetricSnapshot(BaseModel):
     likes: int = 0
     comments: int = 0
     follower_conversions: int = 0
+    impressions: int | None = None
+    ctr_pct: float | None = None
+    retention_30s_pct: float | None = None
+    avg_pct_viewed: float | None = None
+    viewed_vs_swiped_pct: float | None = None
+    returning_viewers: int | None = None
+    subscribers_gained: int | None = None
 
 
 class DailyAnalytics(BaseModel):
     date: str  # YYYY-MM-DD
     video_id: str
+    pipeline_type: PipelineType = "SHORT_FORM"
     templates_used: list[str] = Field(default_factory=list)
     hook_style: str = "metaphor_reframe"
     youtube: PlatformMetricSnapshot = Field(default_factory=PlatformMetricSnapshot)
@@ -251,3 +341,24 @@ class AlertRecord(BaseModel):
     message: str
     video_id: str | None = None
     sent_at: datetime = Field(default_factory=utc_now)
+
+
+class DailyOperationsReport(BaseModel):
+    """Automated daily dual-engine operational & performance summary."""
+
+    date: str
+    short_form_topics_selected: int = 0
+    short_form_completed: int = 0
+    short_form_published: int = 0
+    short_form_failed: int = 0
+    long_form_topics_selected: int = 0
+    long_form_completed: int = 0
+    long_form_published: int = 0
+    long_form_failed: int = 0
+    qa_pass_count: int = 0
+    qa_fail_count: int = 0
+    api_errors: list[str] = Field(default_factory=list)
+    daily_spend_usd: float = 0.0
+    performance_highlights: list[str] = Field(default_factory=list)
+    markdown_body: str = ""
+    created_at: datetime = Field(default_factory=utc_now)

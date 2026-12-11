@@ -1,52 +1,31 @@
-window.MOTION_TEMPLATES.loop_outro = function (svg, params, p, timeSec, frameIdx) {
+window.MOTION_TEMPLATES.loop_outro = function (svg, params, p) {
   const C = window.MotionCommon;
   const brand = C.escapeHtml((params.brand_name || "FRAME & LIGHT").toUpperCase());
-  const cue = C.escapeHtml((params.closing_cue || "WATCH THE LOOP").toUpperCase());
-  const accent = params.accent_color || C.ACCENT;
+  const cue = C.escapeHtml((params.closing_cue || "LOOK AGAIN").toUpperCase());
   const photo = params.photo_a || "";
-  const wig = C.wiggle(frameIdx, 23, 1.0);
 
   const closeT = C.easeInOutCubic(p);
-  const backRot = C.lerp(-4.2, 0, closeT);
-  const frontRot = C.lerp(1.6, 0, closeT);
-  const scale = C.lerp(1.0, 0.96, closeT);
-  const kbScale = C.lerp(1.13, 1.04, closeT);
-
-  const photoLayer = photo
-    ? `
-      <g clip-path="url(#outroPhotoClip)">
-        <image href="${photo}" x="130" y="206" width="660" height="378" preserveAspectRatio="xMidYMid slice"
-          transform="translate(460 395) scale(${kbScale.toFixed(4)}) translate(-460 -395)" opacity="0.65" />
-        <rect x="130" y="206" width="660" height="378" fill="#141414" fill-opacity="0.52" />
-      </g>
-    `
-    : "";
+  const kbScale = C.lerp(1.06, 1.02, closeT);
+  const px = 44, py = 46, pw = 832, ph = 548;
 
   svg.innerHTML = `
     <defs>
-      <clipPath id="outroPhotoClip"><rect x="130" y="206" width="660" height="378" /></clipPath>
+      <clipPath id="outroPhotoClip"><rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="12" /></clipPath>
     </defs>
-    ${C.regMarks(60, 70, 800, 680)}
-    <g transform="translate(460 400) scale(${scale.toFixed(3)}) translate(-460 -400)">
-      <g transform="rotate(${backRot.toFixed(2)} 460 400)">
-        <rect x="115" y="155" width="690" height="470" fill="#070707" fill-opacity="0.55" transform="translate(14 16)" />
-        <rect x="115" y="155" width="690" height="470" fill="${C.PAPER}" stroke="#141414" stroke-width="3" />
-      </g>
 
-      <g transform="rotate(${frontRot.toFixed(2)} 460 400)">
-        <rect x="130" y="180" width="660" height="430" fill="#050505" fill-opacity="0.68" transform="translate(12 14)" />
-        <rect x="130" y="180" width="660" height="430" fill="#141413" stroke="${C.PAPER}" stroke-opacity="0.9" stroke-width="2.5" />
-        ${photoLayer}
-        ${C.filmSprockets(130, 180, 660, 430, 12)}
-        <rect x="405" y="164" width="110" height="28" fill="${accent}" fill-opacity="0.94" transform="rotate(${(-2.5 + wig * 0.3).toFixed(1)} 460 178)" />
+    <rect x="${px + 8}" y="${py + 14}" width="${pw}" height="${ph}" rx="12" fill="rgba(0,0,0,0.55)" />
+    ${C.coverPhoto(photo, "outroPhotoClip", px, py, pw, ph, kbScale)}
+    <rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="12" fill="rgba(14,14,13,0.48)" />
+    <rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="12" fill="none" stroke="rgba(246,200,46,0.55)" stroke-width="2.5" />
+    ${C.viewfinderCorners(px + 22, py + 22, pw - 44, ph - 44, 28, C.YELLOW, 3.5)}
 
-        <rect x="305" y="254" width="310" height="36" fill="${accent}" />
-        <text x="460" y="278" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="18" font-weight="900" letter-spacing="4" fill="#141414">${cue} ↺</text>
+    <rect x="290" y="216" width="340" height="40" rx="4" fill="${C.YELLOW}" />
+    <text x="460" y="242" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="18" font-weight="900" letter-spacing="3.5" fill="${C.INK}">${cue} ↺</text>
 
-        <text x="460" y="384" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="52" font-weight="900" letter-spacing="7" fill="${C.PAPER}">${brand}</text>
-        <text x="460" y="484" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="18" font-weight="700" letter-spacing="4" fill="${C.PAPER}" fill-opacity="0.78">TOUCH THE DIAL...</text>
-      </g>
-    </g>
+    <text x="460" y="346" text-anchor="middle" font-family="Inter, DejaVu Sans, sans-serif" font-size="58" font-weight="900" letter-spacing="6" fill="${C.CREAM}">${brand}</text>
+
+    <rect x="236" y="400" width="448" height="38" rx="4" fill="${C.ACCENT}" />
+    <text x="460" y="425" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="900" letter-spacing="3" fill="${C.CREAM}">FOLLOW FOR MORE VISUAL CRAFT</text>
   `;
   return "";
 };

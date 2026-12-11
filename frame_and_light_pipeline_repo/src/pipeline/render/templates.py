@@ -9,10 +9,12 @@ from pydantic import BaseModel, Field
 
 class IntroStingParams(BaseModel):
     brand_name: str = "FRAME & LIGHT"
-    hook_kicker: str = "VISUAL STORYTELLING"
+    hook_kicker: str = "99% MISS THIS"
+    hook_headline: str = "WHY YOUR PHOTOS LOOK FLAT"
     accent_color: str = "#D95D39"
     blade_count: int = Field(default=8, ge=6, le=12)
     photo_a: str | None = None
+    photo_query: str | None = None
 
 
 class ApertureIrisParams(BaseModel):
@@ -24,6 +26,7 @@ class ApertureIrisParams(BaseModel):
     label: str = "APERTURE"
     sublabel: str = "THE EYE OF THE LENS"
     photo_a: str | None = None
+    photo_query: str | None = None
 
 
 class ShutterCurtainParams(BaseModel):
@@ -36,6 +39,8 @@ class ShutterCurtainParams(BaseModel):
     sublabel: str = "TIME IN A SLICE"
     photo_a: str | None = None
     photo_b: str | None = None
+    photo_query: str | None = None
+    photo_query_b: str | None = None
 
 
 class LightPrismParams(BaseModel):
@@ -47,6 +52,7 @@ class LightPrismParams(BaseModel):
     label: str = "QUALITY OF LIGHT"
     sublabel: str = "EMOTION BEFORE EXPOSURE"
     photo_a: str | None = None
+    photo_query: str | None = None
 
 
 class ThirdsGridParams(BaseModel):
@@ -56,6 +62,7 @@ class ThirdsGridParams(BaseModel):
     label: str = "RULE OF THIRDS"
     sublabel: str = "TENSION & GRAVITY"
     photo_a: str | None = None
+    photo_query: str | None = None
 
 
 class FocalDepthParams(BaseModel):
@@ -66,6 +73,7 @@ class FocalDepthParams(BaseModel):
     label: str = "DEPTH OF FIELD"
     sublabel: str = "WHAT YOU CHOOSE TO FORGET"
     photo_a: str | None = None
+    photo_query: str | None = None
 
 
 class ExposureMeterParams(BaseModel):
@@ -78,6 +86,42 @@ class ExposureMeterParams(BaseModel):
     sublabel: str = "THREE VOICES, ONE FRAME"
     photo_a: str | None = None
     photo_b: str | None = None
+    photo_query: str | None = None
+    photo_query_b: str | None = None
+
+
+class StoryFrameParams(BaseModel):
+    badge: str = "VISUAL STORY"
+    headline: str = "SEE THE LIGHT DIFFERENTLY"
+    subnote: str = ""
+    accent_color: str = "#D95D39"
+    label: str = "VISUAL STORY"
+    sublabel: str = ""
+    photo_a: str | None = None
+    photo_query: str | None = None
+
+
+class BeforeAfterParams(BaseModel):
+    left_label: str = "BEFORE // FLAT"
+    right_label: str = "AFTER // SCULPTED"
+    label: str = "VISUAL CONTRAST"
+    sublabel: str = "SEE THE DIFFERENCE"
+    accent_color: str = "#D95D39"
+    photo_a: str | None = None
+    photo_b: str | None = None
+    photo_query: str | None = None
+    photo_query_b: str | None = None
+
+
+class StatPunchParams(BaseModel):
+    badge: str = "THE DIFFERENCE"
+    big_stat: str = "3 SECONDS"
+    caption_note: str = "DIRECTION BEATS EXPENSIVE GEAR"
+    label: str = "KEY TAKEAWAY"
+    sublabel: str = ""
+    accent_color: str = "#D95D39"
+    photo_a: str | None = None
+    photo_query: str | None = None
 
 
 class LoopOutroParams(BaseModel):
@@ -85,6 +129,7 @@ class LoopOutroParams(BaseModel):
     closing_cue: str = "LOOK AGAIN"
     accent_color: str = "#D95D39"
     photo_a: str | None = None
+    photo_query: str | None = None
 
 
 TEMPLATE_SCHEMAS: dict[str, type[BaseModel]] = {
@@ -95,6 +140,9 @@ TEMPLATE_SCHEMAS: dict[str, type[BaseModel]] = {
     "thirds_grid": ThirdsGridParams,
     "focal_depth": FocalDepthParams,
     "exposure_meter": ExposureMeterParams,
+    "story_frame": StoryFrameParams,
+    "before_after": BeforeAfterParams,
+    "stat_punch": StatPunchParams,
     "loop_outro": LoopOutroParams,
 }
 

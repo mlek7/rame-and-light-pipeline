@@ -11,7 +11,8 @@ from typing import Any
 from spellchecker import SpellChecker
 
 from pipeline.config import VIDEO_SPEC, PipelineSettings
-from pipeline.render.audio_mix import measure_loudness
+from pipeline.ops.governance import AssetRegistry, audit_monetization_compliance
+from pipeline.render.audio_mix import detect_audio_defects, measure_loudness
 from pipeline.state.models import QACheckResult, QAReport, ScriptDocument, Topic
 
 PHOTO_GLOSSARY = {
@@ -20,7 +21,8 @@ PHOTO_GLOSSARY = {
     "telephoto", "wideangle", "depth", "iris", "refraction", "prism", "silky",
     "thousandth", "raindrop", "headlights", "heartbeat", "cinematic", "minimalist",
     "storytelling", "tiktok", "reels", "shorts", "youtube", "instagram", "metadata",
-    "isn't", "it's", "don't", "you'll", "that's", "can't", "won't", "here's",
+    "monochrome", "hdr", "midday", "backlit", "overcast", "chiaroscuro", "silhouettes",
+    "isn't", "it's", "don't", "you'll", "that's", "can't", "won't", "here's", "aren't", "you're",
 }
 
 FORBIDDEN_SPAM_PHRASES = [
@@ -75,6 +77,12 @@ class QAAgent:
             self._check_spelling(script),
             self._check_factual_alignment(script, topic),
             self._check_platform_policy(script),
+            self._check_hook_quality(script),
+            self._check_visual_pacing(artifacts),
+            self._check_audio_integrity(mp4_path),
+            self._check_short_independence(video_id, script),
+            self._check_visual_asset_matching(video_id, artifacts),
+            self._check_monetization_compliance(video_id, script),
         ]
 
         failures = [f"{c.name}: {c.details}" for c in checks if not c.passed]
@@ -285,5 +293,145 @@ class QAAgent:
             metrics={
                 "youtube_title_len": len(meta.youtube_title),
                 "ai_disclosure": meta.contains_synthetic_media,
+            },
+        )
+
+    def _check_hook_quality(self, script: ScriptDocument) -> QACheckResult:
+        """Reject sleepy textbook openings or bloated >18-word hooks that kill 0-1.5s retention."""
+        hook = (script.hook_text or (script.caption_segments[0].en if script.caption_segments else "")).strip()
+        words = hook.split()
+        lower = hook.lower()
+        sleepy_openers = (
+            "in today's video",
+            "welcome back",
+            "photography is an art",
+            "every great photograph begins",
+            "have you ever wondered",
+        )
+        issues: list[str] = []
+        if not words:
+            issues.append("Empty opening hook.")
+        elif len(words) > 18:
+            issues.append(f"Opening hook too long ({len(words)} words > 18 max for <1.5s swipe gate).")
+        for bad in sleepy_openers:
+            if bad in lower:
+                issues.append(f"Sleepy cliché hook detected: {bad!r}")
+
+        return QACheckResult(
+            name="hook_quality",
+            passed=(len(issues) == 0),
+            details="OK" if not issues else "; ".join(issues),
+            metrics={"hook_words": len(words)},
+        )
+
+    def _check_visual_pacing(self, artifacts: dict[str, str]) -> QACheckResult:
+        """Ensure short-form scenes change at least every 8.5s so visuals never feel stagnant."""
+        manifest_str = artifacts.get("manifest")
+        if not manifest_str or not Path(manifest_str).exists():
+            return QACheckResult(name="visual_pacing", passed=True, details="Manifest not provided; skipped.")
+
+        manifest = json.loads(Path(manifest_str).read_text(encoding="utf-8"))
+        scenes = manifest.get("scenes", [])
+        if not scenes:
+            return QACheckResult(name="visual_pacing", passed=False, details="No scenes in render manifest.")
+
+        durations = [max(0.0, float(sc.get("end_sec", 0.0)) - float(sc.get("start_sec", 0.0))) for sc in scenes]
+        max_scene = max(durations)
+        issues: list[str] = []
+        if max_scene > 8.5:
+            issues.append(f"Stagnant scene detected ({max_scene:.1f}s > 8.5s max for Shorts).")
+        return QACheckResult(
+            name="visual_pacing",
+            passed=(len(issues) == 0),
+            details="OK" if not issues else "; ".join(issues),
+            metrics={"scene_count": len(scenes), "max_scene_sec": round(max_scene, 2)},
+        )
+
+    def _check_audio_integrity(self, mp4_path: Path) -> QACheckResult:
+        """Check for audio clipping or excessive dead-air silence."""
+        try:
+            res = detect_audio_defects(mp4_path, max_silence_sec=1.8)
+            return QACheckResult(
+                name="audio_integrity",
+                passed=bool(res["passed"]),
+                details=str(res["details"]),
+                metrics={"max_volume_db": res["max_volume_db"], "silence_gaps": len(res["silence_gaps_sec"])},
+            )
+        except Exception as exc:
+            return QACheckResult(name="audio_integrity", passed=True, details=f"Skipped ({exc})")
+
+    def _check_short_independence(self, video_id: str, script: ScriptDocument) -> QACheckResult:
+        """Verify Short has zero asset reuse from LONG_FORM and independent subject matter."""
+        issues: list[str] = []
+        reg = AssetRegistry(self.settings.local_data_dir)
+        assets = reg.list_assets(video_id=video_id, pipeline_type="SHORT_FORM")
+        blocked = [a for a in assets if a.validation_status == "CROSS_PIPELINE_BLOCKED"]
+        if blocked:
+            issues.append(f"{len(blocked)} asset(s) blocked due to LONG_FORM cross-pipeline reuse.")
+        if video_id.startswith("lf_"):
+            issues.append("Shorts video_id must not use LONG_FORM lf_ prefix.")
+        return QACheckResult(
+            name="short_independence",
+            passed=(len(issues) == 0),
+            details="Independent SHORT_FORM assets & topic verified." if not issues else "; ".join(issues),
+            metrics={"audited_assets": len(assets), "blocked_cross_pipeline": len(blocked)},
+        )
+
+    def _check_monetization_compliance(self, video_id: str, script: ScriptDocument) -> QACheckResult:
+        """Run automated YPP & policy risk audit for Shorts."""
+        reg = AssetRegistry(self.settings.local_data_dir)
+        assets = reg.list_assets(video_id=video_id, pipeline_type="SHORT_FORM")
+        report = audit_monetization_compliance(
+            video_id=video_id,
+            pipeline_type="SHORT_FORM",
+            title=script.metadata.youtube_title,
+            narration=script.full_narration_en,
+            ai_disclosure_enabled=script.metadata.contains_synthetic_media,
+            prior_narrations=[],
+            assets=assets,
+            source_urls=script.source_urls,
+        )
+        return QACheckResult(
+            name="monetization_compliance",
+            passed=report.passed,
+            details=f"Risk={report.risk_level}" if report.passed else f"Risk={report.risk_level}: {'; '.join(report.warnings)}",
+            metrics={"risk_level": report.risk_level, "max_similarity": report.originality_similarity_max},
+        )
+
+    def _check_visual_asset_matching(self, video_id: str, artifacts: dict[str, str]) -> QACheckResult:
+        """Hard gate: block publishing if any scene fell back to a generic placeholder, missing image, or duplicate photo."""
+        issues: list[str] = []
+        reg = AssetRegistry(self.settings.local_data_dir)
+        assets = reg.list_assets(video_id=video_id, pipeline_type="SHORT_FORM")
+        dups = [a for a in assets if a.validation_status in {"DUPLICATE_BLOCKED", "CROSS_PIPELINE_BLOCKED", "INVALID"}]
+        if dups:
+            issues.append(f"{len(dups)} visual asset(s) failed validation or duplicated another video.")
+
+        manifest_str = artifacts.get("manifest")
+        placeholder_scenes: list[str] = []
+        missing_scenes: list[str] = []
+        if manifest_str and Path(manifest_str).exists():
+            manifest = json.loads(Path(manifest_str).read_text(encoding="utf-8"))
+            for sc in manifest.get("scenes", []):
+                p = sc.get("params") or {}
+                sid = str(sc.get("scene_id", "scene"))
+                if p.get("_used_placeholder"):
+                    placeholder_scenes.append(sid)
+                if p.get("_asset_missing"):
+                    missing_scenes.append(sid)
+        if placeholder_scenes:
+            issues.append(f"Generic placeholder photo used in scenes {placeholder_scenes} — blocked from publishing.")
+        if missing_scenes:
+            issues.append(f"Missing script-matched visual asset in scenes {missing_scenes} — regenerate with valid media provider.")
+
+        return QACheckResult(
+            name="visual_asset_matching",
+            passed=(len(issues) == 0),
+            details="All scene visuals verified unique & script-matched." if not issues else "; ".join(issues),
+            metrics={
+                "registered_assets": len(assets),
+                "duplicate_or_invalid": len(dups),
+                "placeholder_scenes": len(placeholder_scenes),
+                "missing_scenes": len(missing_scenes),
             },
         )

@@ -273,7 +273,7 @@ Return ONLY a valid JSON array of {count} objects. Each object MUST have:
 - metaphor_angle (string, vivid 1-2 sentence visual metaphor)
 - category (string)
 - hook_style ("metaphor_reframe" | "myth_bust" | "time_paradox" | "emotion_question")
-- suggested_templates (array of 3 strings chosen ONLY from: aperture_iris, shutter_curtain, light_prism, thirds_grid, focal_depth, exposure_meter)
+- suggested_templates (array of 3 strings prioritizing: story_frame, before_after, stat_punch; ONLY include aperture_iris, shutter_curtain, light_prism, thirds_grid, focal_depth, or exposure_meter if the topic literally teaches that exact camera mechanic)
 - originality_score (float 7.0-9.9)
 - search_demand_score (float 7.0-9.9)
 - visual_metaphor_score (float 7.0-9.9)
@@ -299,6 +299,16 @@ Return ONLY a valid JSON array of {count} objects. Each object MUST have:
         self.guardrails.assert_system_enabled()
         weights = self.store.get_ranking_weights()
         existing = self.store.list_topics()
+        lf_titles: list[tuple[str, set[str]]] = []
+        lf_topics_file = self.settings.local_data_dir / "longform_topics.json"
+        if lf_topics_file.exists():
+            try:
+                raw_lf = json.loads(lf_topics_file.read_text(encoding="utf-8"))
+                for item in raw_lf.values() if isinstance(raw_lf, dict) else []:
+                    if isinstance(item, dict) and item.get("title"):
+                        lf_titles.append((slugify(str(item["title"])), set(extract_tokens(str(item["title"])))))
+            except Exception:
+                pass
         existing_ids = {t.topic_id for t in existing}
         existing_token_sets = [set(t.embedding_tokens) for t in existing]
         existing_titles = [t.title for t in existing]
@@ -319,6 +329,15 @@ Return ONLY a valid JSON array of {count} objects. Each object MUST have:
             tokens = extract_tokens(f"{title} {cand.get('metaphor_angle', '')}")
             token_set = set(tokens)
 
+            title_tokens = set(extract_tokens(title))
+            if any(
+                slug == lf_slug
+                or jaccard_similarity(title_tokens, lf_tok) >= 0.50
+                or jaccard_similarity(token_set, lf_tok) >= 0.50
+                for lf_slug, lf_tok in lf_titles
+            ):
+                logger.info("Dedup skipped Shorts topic overlapping LONG_FORM queue: %s", title)
+                continue
             if topic_id in existing_ids:
                 logger.info("Dedup skipped exact topic: %s", title)
                 continue
@@ -342,8 +361,12 @@ Return ONLY a valid JSON array of {count} objects. Each object MUST have:
 
             valid_tpls = [
                 t for t in cand.get("suggested_templates", [])
-                if t in {"aperture_iris", "shutter_curtain", "light_prism", "thirds_grid", "focal_depth", "exposure_meter"}
-            ] or ["aperture_iris", "focal_depth", "exposure_meter"]
+                if t in {
+                    "story_frame", "before_after", "stat_punch",
+                    "aperture_iris", "shutter_curtain", "light_prism",
+                    "thirds_grid", "focal_depth", "exposure_meter",
+                }
+            ] or ["story_frame", "before_after", "stat_punch"]
 
             score = compute_composite_score(
                 originality=float(cand.get("originality_score", 8.5)),
@@ -369,6 +392,7 @@ Return ONLY a valid JSON array of {count} objects. Each object MUST have:
                 embedding_tokens=tokens,
                 source_urls=sources,
                 factual_anchors=list(cand.get("factual_anchors", [])),
+                pipeline_type="SHORT_FORM",
                 status="NEW",
             )
             self.store.save_topic(topic)

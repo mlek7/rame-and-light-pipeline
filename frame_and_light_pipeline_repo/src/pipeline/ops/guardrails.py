@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from pipeline.config import PipelineSettings
 from pipeline.ops.alerts import AlertManager
-from pipeline.state.models import PlatformStatus
+from pipeline.state.models import PipelineType, PlatformStatus
 from pipeline.state.store import StateStore
 
 
@@ -107,3 +107,12 @@ class Guardrails:
             )
             self.alerts.send(severity="WARNING", category="QUOTA", message=msg)
             raise DailyRateLimitError(msg)
+
+    def assert_pipeline_enabled(self, pipeline_type: PipelineType) -> None:
+        """Check global kill switch AND per-pipeline independent toggle so one can pause without affecting the other."""
+        self.assert_system_enabled()
+        cfg = self.store.get_system_config()
+        if pipeline_type == "LONG_FORM" and (not cfg.longform_enabled or not self.settings.longform_enabled):
+            raise PipelineDisabledError("LONG_FORM pipeline is disabled; SHORT_FORM remains unaffected.")
+        if pipeline_type == "SHORT_FORM" and (not cfg.shortform_enabled or not self.settings.shortform_enabled):
+            raise PipelineDisabledError("SHORT_FORM pipeline is disabled; LONG_FORM remains unaffected.")

@@ -75,6 +75,13 @@ class PipelineSettings(BaseSettings):
     ai_disclosure_enabled: bool = True
     max_qa_attempts: int = 3
     max_daily_publishes_per_platform: int = 2
+    max_weekly_longform_publishes: int = 4
+    longform_enabled: bool = True
+    shortform_enabled: bool = True
+    config_version: str = "v8.2"
+    strict_visual_matching: bool = True
+    longform_publish_at: str | None = None
+    shortform_publish_at: str | None = None
 
     # Brand & Schedule
     brand_name: str = "Frame & Light"
@@ -82,9 +89,12 @@ class PipelineSettings(BaseSettings):
     timezone: str = "Europe/Athens"
     publish_schedule_cron: str = "0 19 * * 1,3,5,0"
 
-    # LLM & Search (Gemini free-tier default when configured)
+    # LLM & AI Image Generation ($0.00 free tiers)
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    cloudflare_account_id: str | None = None
+    cloudflare_api_token: str | None = None
+    hf_token: str | None = None
 
     # TTS
     tts_provider: Literal["auto", "elevenlabs", "edge_tts"] = "auto"

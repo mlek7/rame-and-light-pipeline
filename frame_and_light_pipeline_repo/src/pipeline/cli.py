@@ -1,4 +1,4 @@
-"""CLI entrypoint for local --dry-run and Cloud Run Jobs execution."""
+"""CLI entrypoint for Frame & Light V8 — Dual Autonomous Content Engine."""
 
 from __future__ import annotations
 
@@ -11,48 +11,26 @@ from pathlib import Path
 from pipeline.config import load_settings
 from pipeline.ops.guardrails import PipelineDisabledError
 from pipeline.orchestrator import PipelineOrchestrator
+from pipeline.state.migrations import migrate_local_state
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="photo-pipeline",
-        description="Autonomous photography-explainer motion graphics pipeline.",
+        description="Frame & Light V8 — Fully Autonomous Long-Form Documentary & Independent Shorts System.",
     )
     parser.add_argument(
         "job",
-        choices=["run", "research", "produce", "analytics", "longform"],
+        choices=["run", "research", "produce", "analytics", "longform", "migrate", "daily-report", "autonomous-cycle"],
         default="run",
         nargs="?",
-        help="Job to execute: 'run' (end-to-end Shorts), 'research', 'produce', 'analytics', or 'longform' (16:9 YouTube documentary).",
+        help="Job to execute.",
     )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Run locally with local JSON state, edge-tts neural fallback, procedural audio, and zero live uploads.",
-    )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=None,
-        help="Override output artifact directory.",
-    )
-    parser.add_argument(
-        "--data-dir",
-        type=Path,
-        default=None,
-        help="Override local state directory.",
-    )
-    parser.add_argument(
-        "--voice",
-        type=str,
-        default=None,
-        help="Override edge-tts voice (e.g. en-US-AndrewNeural or en-GB-SoniaNeural).",
-    )
-    parser.add_argument(
-        "--log-level",
-        default="INFO",
-        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
-    )
+    parser.add_argument("--dry-run", action="store_true", help="Zero live uploads, local JSON state.")
+    parser.add_argument("--output-dir", type=Path, default=None)
+    parser.add_argument("--data-dir", type=Path, default=None)
+    parser.add_argument("--voice", type=str, default=None)
+    parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     return parser
 
 
@@ -75,13 +53,18 @@ def main(argv: list[str] | None = None) -> int:
         overrides["edge_tts_voice"] = args.voice
 
     settings = load_settings(**overrides)
+    log = logging.getLogger(__name__)
 
     try:
+        if args.job == "migrate":
+            res = migrate_local_state(settings.local_data_dir)
+            print(json.dumps(res, indent=2))
+            return 0
+
         if args.job == "longform":
             from pipeline.longform.pipeline import LongFormOrchestrator
 
-            lf_orch = LongFormOrchestrator(settings)
-            result = lf_orch.run()
+            result = LongFormOrchestrator(settings).run()
             print(json.dumps(result, indent=2, default=str))
             return 0
 
@@ -95,7 +78,31 @@ def main(argv: list[str] | None = None) -> int:
         elif args.job == "analytics":
             report = orch.run_analytics()
             print(report.markdown_body)
-        else:  # "run" end-to-end
+        elif args.job == "daily-report":
+            ops = orch.analytics_agent.generate_daily_ops_report(report_dir=settings.output_dir)
+            print(ops.markdown_body)
+        elif args.job == "autonomous-cycle":
+            from pipeline.longform.pipeline import LongFormOrchestrator
+
+            cycle_summary: dict[str, object] = {"dry_run": settings.dry_run, "config_version": settings.config_version}
+            try:
+                sf_job = orch.run_produce_and_publish()
+                cycle_summary["short_form"] = {"status": sf_job.state.value, "video_id": sf_job.video_id}
+            except Exception as exc:
+                log.exception("Engine B [SHORT_FORM] isolated failure; Engine A continues.")
+                cycle_summary["short_form"] = {"status": "ERROR_ISOLATED", "error": str(exc)}
+
+            try:
+                lf_res = LongFormOrchestrator(settings).run()
+                cycle_summary["long_form"] = {"status": lf_res.get("status"), "video_id": lf_res.get("video_id")}
+            except Exception as exc:
+                log.exception("Engine A [LONG_FORM] isolated failure; daily report continues.")
+                cycle_summary["long_form"] = {"status": "ERROR_ISOLATED", "error": str(exc)}
+
+            ops = orch.analytics_agent.generate_daily_ops_report(report_dir=settings.output_dir)
+            cycle_summary["daily_report_date"] = ops.date
+            print(json.dumps(cycle_summary, indent=2, default=str))
+        else:
             topics = orch.run_research()
             job = orch.run_produce_and_publish()
             report = orch.run_analytics()
@@ -112,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(summary, indent=2))
         return 0
     except PipelineDisabledError as exc:
-        logging.getLogger(__name__).warning("%s", exc)
+        log.warning("%s", exc)
         return 0
 
 

@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from pipeline.agents.research import slugify
+from pipeline.agents.research import extract_tokens, jaccard_similarity, slugify
 from pipeline.config import PipelineSettings
 from pipeline.longform.models import ArchivalImage, LongFormTopic
 from pipeline.ops.guardrails import Guardrails
@@ -168,6 +168,28 @@ def fetch_wikimedia_archival_image(query: str, dest_dir: Path, filename: str) ->
     except Exception as exc:
         logger.debug("Wikimedia lookup failed for %r: %s", query, exc)
     return None
+
+
+def score_longform_topic(item: dict[str, Any]) -> tuple[float, float, float, float]:
+    """Score documentary candidates on originality, source reliability, and archival visual potential."""
+    sources = item.get("source_urls") or []
+    queries = item.get("wikimedia_queries") or []
+    src_score = min(10.0, 6.5 + len(sources) * 1.5)
+    vis_score = min(10.0, 6.5 + len(queries) * 0.85)
+    orig_score = 9.0 if item.get("subject_type") in {"history", "photographer"} else 8.4
+    composite = round(orig_score * 0.40 + src_score * 0.30 + vis_score * 0.30, 3)
+    return orig_score, src_score, vis_score, composite
+
+
+def is_near_duplicate_longform(title: str, existing: list[LongFormTopic], threshold: float = 0.60) -> bool:
+    cand_slug = slugify(title)
+    cand_tokens = set(extract_tokens(title))
+    for ex in existing:
+        if ex.slug == cand_slug:
+            return True
+        if cand_tokens and jaccard_similarity(cand_tokens, set(extract_tokens(ex.title))) > threshold:
+            return True
+    return False
 
 
 class LongFormResearcher:
