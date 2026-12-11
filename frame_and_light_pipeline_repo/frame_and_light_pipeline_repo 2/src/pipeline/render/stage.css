@@ -1,0 +1,279 @@
+:root {
+  --bg-dark: #111110;
+  --surface: #1b1a18;
+  --paper-card: #f7f4ec;
+  --ink: #141413;
+  --cream: #f5f3ec;
+  --muted: #b5b0a4;
+  --yellow: #f6c82e;
+  --crimson: #e04d34;
+  --slate: #3b7ea1;
+  --hairline: rgba(245, 243, 236, 0.16);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background: var(--bg-dark);
+  color: var(--cream);
+  font-family: "Inter", "DejaVu Sans", "Liberation Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+
+#viewport {
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background: var(--bg-dark);
+}
+
+/* Full-bleed 9:16 ambient hero photo layer (eliminates empty beige margins) */
+#bg-photo-layer {
+  position: absolute;
+  inset: -44px;
+  z-index: 1;
+  overflow: hidden;
+  will-change: transform;
+}
+
+#bg-photo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: brightness(0.42) contrast(1.12) saturate(1.06);
+  transform-origin: center center;
+}
+
+/* Editorial darkroom gradient scrim so foreground visuals & captions pop */
+#bg-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 38%, rgba(17, 17, 16, 0.12) 0%, rgba(12, 12, 11, 0.72) 82%),
+    linear-gradient(180deg, rgba(12, 12, 11, 0.76) 0%, rgba(12, 12, 11, 0.18) 28%, rgba(12, 12, 11, 0.24) 60%, rgba(10, 10, 9, 0.92) 86%, rgba(10, 10, 9, 0.98) 100%);
+}
+
+/* Subtle architectural drafting grid */
+#parallax-bg {
+  position: absolute;
+  inset: -48px;
+  pointer-events: none;
+  z-index: 4;
+  background-image:
+    linear-gradient(to right, rgba(245, 243, 236, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(245, 243, 236, 0.035) 1px, transparent 1px);
+  background-size: 108px 108px;
+  will-change: transform;
+}
+
+/* Smooth 30fps camera rig (no choppy 12fps jitter) */
+#camera-rig {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 45%;
+  z-index: 10;
+  will-change: transform;
+}
+
+/* Minimalist top progress bar & brand indicator inside 9:16 safe zone */
+#hud-layer {
+  position: absolute;
+  left: 80px;
+  right: 80px;
+  top: 254px;
+  height: 58px;
+  pointer-events: none;
+  z-index: 24;
+}
+
+.progress-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: rgba(245, 243, 236, 0.18);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--yellow) 0%, var(--crimson) 100%);
+}
+
+.hud-top-meta {
+  position: absolute;
+  top: 14px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: rgba(245, 243, 236, 0.84);
+  text-transform: uppercase;
+}
+
+.hud-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--cream);
+}
+
+.hud-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--crimson);
+  box-shadow: 0 0 10px rgba(224, 77, 52, 0.85);
+}
+
+/* Expanded hero visual stage */
+#scene-stage {
+  position: absolute;
+  left: 60px;
+  top: 312px;
+  width: 960px;
+  height: 836px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#scene-svg {
+  width: 960px;
+  height: 836px;
+  overflow: visible;
+}
+
+#scene-tag {
+  position: absolute;
+  left: 80px;
+  right: 80px;
+  top: 1146px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(245, 243, 236, 0.78);
+  z-index: 16;
+}
+
+#scene-tag .fig-chip {
+  background: var(--yellow);
+  color: var(--ink);
+  padding: 3px 9px;
+  border-radius: 2px;
+  font-weight: 900;
+}
+
+/* Strict 9:16 Safe-Zone Kinetic Captions:
+   top >= 250px, bottom <= 1520px, left >= 80px, right <= 1000px */
+#caption-safe-zone {
+  position: absolute;
+  left: 96px;
+  width: 888px;
+  top: 1196px;
+  height: 290px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 32;
+  overflow: hidden;
+}
+
+#caption-box {
+  max-width: 868px;
+  max-height: 274px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 10px;
+  text-align: center;
+  padding: 10px 14px;
+}
+
+.cap-word {
+  position: relative;
+  display: inline-block;
+  font-size: 56px;
+  font-weight: 900;
+  line-height: 1.14;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  color: rgba(245, 243, 236, 0.45);
+  text-shadow: 0 4px 16px rgba(0, 0, 0, 0.85);
+  padding: 3px 10px;
+  border-radius: 6px;
+  transform-origin: center center;
+}
+
+.cap-word.spoken {
+  color: var(--cream);
+}
+
+.cap-word.active {
+  background: var(--yellow);
+  color: var(--ink);
+  text-shadow: none;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48);
+}
+
+.cap-word.emphasis:not(.active) {
+  color: var(--yellow);
+}
+
+#paper-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 45;
+  background: radial-gradient(circle at 50% 45%, transparent 56%, rgba(0, 0, 0, 0.42) 100%);
+}
+
+/* Tactile analog film grain shifted gently at 12fps */
+#grain-overlay {
+  position: absolute;
+  inset: -64px;
+  opacity: 0.055;
+  mix-blend-mode: overlay;
+  pointer-events: none;
+  z-index: 50;
+  background-repeat: repeat;
+}
+
+/* Crisp darkroom shutter blink (0.06s) */
+#transition-overlay {
+  position: absolute;
+  inset: 0;
+  background: #0b0b0a;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 42;
+}
