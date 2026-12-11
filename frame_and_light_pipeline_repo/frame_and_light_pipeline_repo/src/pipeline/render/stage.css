@@ -1,0 +1,291 @@
+:root {
+  --bg-paper: #f2e9d8;
+  --bg-paper-deep: #e7dbc4;
+  --paper-card: #fffdf7;
+  --newsprint: #eae0cb;
+  --ink: #1b1a18;
+  --ink-soft: #4e4940;
+  --muted: #6f685c;
+  --yellow: #f6c82e;
+  --crimson: #d6452e;
+  --slate: #2e5e7e;
+  --tape: rgba(226, 206, 158, 0.84);
+  --grid: rgba(27, 26, 24, 0.065);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background: var(--bg-paper);
+  color: var(--ink);
+  font-family: "Inter", "DejaVu Sans", "Liberation Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+
+#viewport {
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  /* Authentic Vox textured warm beige paper backdrop */
+  background-color: var(--bg-paper);
+  background-image:
+    radial-gradient(ellipse at 18% 18%, rgba(255, 253, 247, 0.55) 0%, transparent 52%),
+    radial-gradient(ellipse at 85% 82%, rgba(201, 181, 146, 0.34) 0%, transparent 56%),
+    linear-gradient(180deg, #f5ede0 0%, #f1e7d5 54%, #e9dec8 100%);
+}
+
+/* 2.5D Background Parallax Layer: faint Vox editorial graph grid + map lat/lon lines */
+#parallax-bg {
+  position: absolute;
+  inset: -48px;
+  pointer-events: none;
+  z-index: 1;
+  background-image:
+    radial-gradient(rgba(27, 26, 24, 0.14) 1.3px, transparent 1.3px),
+    linear-gradient(to right, var(--grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+  background-size: 36px 36px, 144px 144px, 144px 144px;
+  will-change: transform;
+}
+
+/* Subtle paper edge vignette so foreground cutouts pop with tactile depth */
+#paper-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 45;
+  background: radial-gradient(circle at 50% 46%, transparent 62%, rgba(86, 68, 42, 0.16) 100%);
+}
+
+/* Continuous 2.5D camera rig with gentle zoom & subtle 12fps handheld feel */
+#camera-rig {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 45%;
+  z-index: 10;
+  will-change: transform;
+}
+
+/* 2.5D Foreground Parallax Layer: floating editorial registration ticks */
+#parallax-fg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 25;
+  will-change: transform;
+}
+
+.fg-stamp {
+  position: absolute;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  color: rgba(27, 26, 24, 0.28);
+  text-transform: uppercase;
+}
+
+.fg-stamp.tl {
+  top: 224px;
+  left: 84px;
+}
+
+.fg-stamp.tr {
+  top: 224px;
+  right: 84px;
+}
+
+/* Editorial Vox magazine top rail strictly inside 9:16 safe zone */
+#hud-layer {
+  position: absolute;
+  left: 80px;
+  right: 80px;
+  top: 254px;
+  bottom: 406px;
+  pointer-events: none;
+  z-index: 22;
+}
+
+.progress-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 5px;
+  background: rgba(27, 26, 24, 0.14);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--crimson);
+}
+
+.hud-top-meta {
+  position: absolute;
+  top: 16px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--ink-soft);
+  text-transform: uppercase;
+}
+
+.hud-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+}
+
+.hud-pill {
+  display: inline-block;
+  background: var(--yellow);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  padding: 2px 10px;
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+/* Main Vox paper-collage & documentary graphics stage */
+#scene-stage {
+  position: absolute;
+  left: 80px;
+  top: 318px;
+  width: 920px;
+  height: 820px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#scene-svg {
+  width: 920px;
+  height: 820px;
+  overflow: visible;
+}
+
+/* Vox archival figure caption strip below collage */
+#scene-tag {
+  position: absolute;
+  left: 80px;
+  right: 80px;
+  top: 1118px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  z-index: 16;
+}
+
+#scene-tag .fig-chip {
+  background: var(--ink);
+  color: var(--paper-card);
+  padding: 4px 10px;
+  border-left: 5px solid var(--yellow);
+}
+
+/* Strict 9:16 Safe-Zone Vox Kinetic Captions
+   Allowed: top >= 250px, bottom <= 1520px, left >= 80px, right <= 1000px
+   Placed at top: 1175px, height: 305px -> bottom <= 1480px (40px safety cushion) */
+#caption-safe-zone {
+  position: absolute;
+  left: 92px;
+  width: 896px;
+  top: 1175px;
+  height: 305px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 32;
+  overflow: hidden;
+}
+
+#caption-box {
+  max-width: 884px;
+  max-height: 290px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  column-gap: 12px;
+  row-gap: 12px;
+  text-align: center;
+  padding: 12px 14px;
+}
+
+.cap-word {
+  position: relative;
+  display: inline-block;
+  font-size: 52px;
+  font-weight: 900;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: rgba(27, 26, 24, 0.42);
+  padding: 2px 8px;
+  border-radius: 2px;
+  transform-origin: center bottom;
+}
+
+.cap-word.spoken {
+  color: var(--ink);
+}
+
+/* Signature Vox yellow highlighter marker sweep on active spoken word */
+.cap-word.active {
+  background: var(--yellow);
+  color: var(--ink);
+  box-shadow: 3px 3px 0px var(--ink);
+}
+
+.cap-word.emphasis:not(.active) {
+  border-bottom: 5px solid var(--crimson);
+}
+
+/* Pre-baked tactile paper-fiber grain shifted at 12fps */
+#grain-overlay {
+  position: absolute;
+  inset: -64px;
+  opacity: 0.06;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  z-index: 50;
+  background-repeat: repeat;
+}
+
+/* Warm archival paper-cut blink transition between scenes */
+#transition-overlay {
+  position: absolute;
+  inset: 0;
+  background: #e5d8bf;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 42;
+}

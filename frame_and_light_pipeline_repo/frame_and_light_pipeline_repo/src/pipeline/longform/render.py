@@ -1,0 +1,467 @@
+"""Hybrid fast 16:9 (1920x1080) multi-beat Vox documentary renderer + 1280x720 YouTube thumbnail engine."""
+
+from __future__ import annotations
+
+import logging
+import math
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from playwright.sync_api import sync_playwright
+
+from pipeline.config import VIDEO_SPEC
+from pipeline.longform.models import LongFormChapter, LongFormScript, LongFormTopic, VisualBeat
+from pipeline.render.engine import _launch_browser
+from pipeline.state.models import WordTiming
+
+logger = logging.getLogger(__name__)
+
+PLATE_HTML_PATH = Path(__file__).resolve().parent / "plate.html"
+FALLBACK_PHOTOS = [
+    "vintage_camera_dial.jpg",
+    "rain_frozen_glass.jpg",
+    "night_amber_trails.jpg",
+    "freeze_heartbeat.jpg",
+    "feel_the_rush.jpg",
+]
+
+
+def is_valid_image_file(path: Path) -> bool:
+    """Verify an archival image exists, is non-trivial, and has valid JPEG/PNG/WebP magic bytes."""
+    if not path.exists() or not path.is_file():
+        return False
+    try:
+        if path.stat().st_size < 4096:
+            return False
+        head = path.read_bytes()[:12]
+    except OSError:
+        return False
+    return (
+        head.startswith(b"\xff\xd8\xff")
+        or head.startswith(b"\x89PNG\r\n\x1a\n")
+        or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
+    )
+
+
+def resolve_beat_image_uri(
+    beat: VisualBeat,
+    chapter: LongFormChapter,
+    flat_index: int,
+    assets_dir: Path,
+) -> tuple[str, str]:
+    """Return (file:// URI, attribution) using fetched topic/archival photo or bundled editorial fallback."""
+    for img_obj in (beat.image, chapter.image):
+        if img_obj and img_obj.local_path:
+            cand = Path(img_obj.local_path).resolve()
+            if is_valid_image_file(cand):
+                return cand.as_uri(), img_obj.attribution
+
+    photos_dir = (assets_dir / "photos").resolve()
+    fallback_name = FALLBACK_PHOTOS[flat_index % len(FALLBACK_PHOTOS)]
+    fallback_path = photos_dir / fallback_name
+    if fallback_path.exists():
+        return fallback_path.as_uri(), "Frame & Light Editorial Archive"
+    return "", "Frame & Light Editorial Archive"
+
+
+def align_chapters_to_words(
+    chapters: list[LongFormChapter],
+    words: list[WordTiming],
+    voice_offset_sec: float,
+    total_duration_sec: float,
+) -> list[LongFormChapter]:
+    """Compute exact contiguous [start_sec, end_sec] per chapter AND sub-beats for fast 10-14s visual pacing."""
+    if not chapters:
+        raise ValueError("Cannot align empty chapter list.")
+
+    expected_counts = [max(1, len(ch.narration.split())) for ch in chapters]
+    total_expected = sum(expected_counts) or 1
+    total_actual = len(words)
+
+    raw_starts: list[float] = [0.0]
+    if total_actual >= len(chapters):
+        cursor = 0
+        for idx, exp in enumerate(expected_counts[:-1]):
+            step = max(1, int(round((exp / total_expected) * total_actual)))
+            cursor = min(total_actual - (len(chapters) - 1 - idx), cursor + step)
+            st = max(raw_starts[-1] + 6.0, words[cursor].start_sec + voice_offset_sec - 0.15)
+            raw_starts.append(round(st, 3))
+    else:
+        acc = 0.0
+        for exp in expected_counts[:-1]:
+            acc += (exp / total_expected) * total_duration_sec
+            raw_starts.append(round(max(raw_starts[-1] + 6.0, acc), 3))
+
+    n = len(chapters)
+    for idx in range(n - 1, 0, -1):
+        max_allowed = total_duration_sec - (n - idx) * 6.0
+        if raw_starts[idx] > max_allowed:
+            raw_starts[idx] = round(max(6.0 * idx, max_allowed), 3)
+
+    for idx, ch in enumerate(chapters):
+        ch.start_sec = 0.0 if idx == 0 else raw_starts[idx]
+        ch.end_sec = round(total_duration_sec if idx == n - 1 else raw_starts[idx + 1], 3)
+
+        # Subdivide each chapter cleanly across its visual beats (e.g. 3 beats x ~12s each)
+        if not ch.beats:
+            ch.beats = [
+                VisualBeat(
+                    beat_style=ch.layout,
+                    headline=ch.heading,
+                    callout_label=ch.callout_label,
+                    photo_query=ch.wikimedia_query,
+                    image=ch.image,
+                )
+            ]
+        ch_dur = max(4.0, ch.end_sec - ch.start_sec)
+        nb = len(ch.beats)
+        # First beat in Chapter 1 (cold-open hook) is snappy (~30% of Ch.1) to hook fast and cut early!
+        if idx == 0 and nb == 3:
+            weights = [0.30, 0.35, 0.35]
+        else:
+            weights = [1.0 / nb] * nb
+
+        b_cursor = ch.start_sec
+        for b_idx, beat in enumerate(ch.beats):
+            beat.start_sec = round(b_cursor, 3)
+            if b_idx == nb - 1:
+                beat.end_sec = ch.end_sec
+            else:
+                b_cursor += ch_dur * weights[b_idx]
+                beat.end_sec = round(b_cursor, 3)
+
+    return chapters
+
+
+def flatten_beats(chapters: list[LongFormChapter]) -> list[tuple[LongFormChapter, VisualBeat]]:
+    items: list[tuple[LongFormChapter, VisualBeat]] = []
+    for ch in chapters:
+        if ch.beats:
+            for b in ch.beats:
+                items.append((ch, b))
+        else:
+            items.append(
+                (
+                    ch,
+                    VisualBeat(
+                        beat_style=ch.layout,
+                        headline=ch.heading,
+                        callout_label=ch.callout_label,
+                        photo_query=ch.wikimedia_query,
+                        image=ch.image,
+                        start_sec=ch.start_sec,
+                        end_sec=ch.end_sec,
+                    ),
+                )
+            )
+    return items
+
+
+def format_timestamp_mmss(seconds: float) -> str:
+    whole = max(0, int(round(seconds)))
+    hrs, rem = divmod(whole, 3600)
+    mins, secs = divmod(rem, 60)
+    if hrs > 0:
+        return f"{hrs}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
+def format_youtube_chapters(chapters: list[LongFormChapter]) -> str:
+    lines: list[str] = []
+    for idx, ch in enumerate(chapters):
+        ts = "00:00" if idx == 0 else format_timestamp_mmss(ch.start_sec)
+        lines.append(f"{ts} {ch.heading}")
+    return "\n".join(lines)
+
+
+def _ass_time(seconds: float) -> str:
+    s = max(0.0, seconds)
+    hrs = int(s // 3600)
+    mins = int((s % 3600) // 60)
+    secs = int(s % 60)
+    cs = int(round((s - math.floor(s)) * 100))
+    if cs >= 100:
+        cs = 99
+    return f"{hrs}:{mins:02d}:{secs:02d}.{cs:02d}"
+
+
+def _ass_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+
+
+def build_ass_subtitles(
+    words: list[WordTiming],
+    output_ass: Path,
+    voice_offset_sec: float = 0.40,
+    max_words_per_line: int = 8,
+    max_chars_per_line: int = 56,
+) -> Path:
+    """Generate clean, word-synced Vox editorial .ass subtitles anchored in the bottom safe zone."""
+    header = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: DocSub,Inter,46,&H00F0F5F5,&H00395DD9,&H50141414,&H50141414,-1,0,0,0,100,100,0.4,0,3,13,0,2,140,140,56,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    phrases: list[list[WordTiming]] = []
+    buf: list[WordTiming] = []
+    buf_chars = 0
+    for w in words:
+        w_len = len(w.word) + (1 if buf else 0)
+        if buf and (len(buf) >= max_words_per_line or buf_chars + w_len > max_chars_per_line):
+            phrases.append(buf)
+            buf = []
+            buf_chars = 0
+        buf.append(w)
+        buf_chars += len(w.word) + 1
+        if w.word.endswith((".", "!", "?", ";", ":")) and len(buf) >= 3:
+            phrases.append(buf)
+            buf = []
+            buf_chars = 0
+    if buf:
+        phrases.append(buf)
+
+    events: list[str] = []
+    for phrase in phrases:
+        for active_idx, active_w in enumerate(phrase):
+            t_start = active_w.start_sec + voice_offset_sec
+            if active_idx + 1 < len(phrase):
+                t_end = max(t_start + 0.05, phrase[active_idx + 1].start_sec + voice_offset_sec)
+            else:
+                t_end = max(t_start + 0.12, active_w.end_sec + voice_offset_sec + 0.08)
+
+            styled_parts: list[str] = []
+            for idx, w in enumerate(phrase):
+                token = _ass_escape(w.word)
+                if idx == active_idx:
+                    styled_parts.append(f"{{\\c&H00395DD9&}}{token}{{\\c&H00F0F5F5&}}")
+                else:
+                    styled_parts.append(token)
+            line_text = " ".join(styled_parts)
+            events.append(f"Dialogue: 0,{_ass_time(t_start)},{_ass_time(t_end)},DocSub,,0,0,0,,{line_text}")
+
+    output_ass.parent.mkdir(parents=True, exist_ok=True)
+    output_ass.write_text(header + "\n".join(events) + "\n", encoding="utf-8")
+    return output_ass
+
+
+def render_plates_and_thumbnail(
+    *,
+    topic: LongFormTopic,
+    script: LongFormScript,
+    work_dir: Path,
+    assets_dir: Path,
+) -> tuple[list[Path], Path, Path]:
+    """Render all 15 multi-beat 1920x1080 plates + 1280x720 YouTube thumbnail via headless Chromium."""
+    plates_dir = work_dir / "plates"
+    plates_dir.mkdir(parents=True, exist_ok=True)
+    flat = flatten_beats(script.chapters)
+    plate_paths: list[Path] = []
+    resolved: list[tuple[str, str]] = [
+        resolve_beat_image_uri(beat, ch, idx, assets_dir) for idx, (ch, beat) in enumerate(flat)
+    ]
+
+    thumb_png = work_dir / "thumbnail.png"
+    thumb_jpg = work_dir / "thumbnail.jpg"
+
+    with sync_playwright() as pw:
+        browser = _launch_browser(pw)
+
+        ctx = browser.new_context(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
+        page = ctx.new_page()
+        page.goto(PLATE_HTML_PATH.as_uri(), wait_until="load")
+
+        for idx, (ch, beat) in enumerate(flat):
+            img_uri, attribution = resolved[idx]
+            payload = {
+                "doc_title": script.youtube_title,
+                "era": topic.era,
+                "timeline_years": script.timeline_years,
+                "chapter_num": ch.chapter_num,
+                "heading": ch.heading,
+                "headline": beat.headline or ch.heading,
+                "stat_value": beat.stat_value or ch.year_badge,
+                "year_badge": ch.year_badge,
+                "pull_quote": ch.pull_quote,
+                "callout_label": beat.callout_label or ch.callout_label,
+                "layout": beat.beat_style,
+                "image_uri": img_uri,
+                "attribution": attribution,
+            }
+            page.evaluate("async (d) => await window.renderPlate(d)", payload)
+            plate_path = plates_dir / f"beat_{idx + 1:02d}.png"
+            page.screenshot(path=str(plate_path), type="png")
+            plate_paths.append(plate_path)
+        logger.info("Rendered %d multi-beat 1920x1080 documentary plates.", len(plate_paths))
+        ctx.close()
+
+        # Render high-CTR 1280x720 YouTube thumbnail using Beat 1 hero image
+        tctx = browser.new_context(viewport={"width": 1280, "height": 720}, device_scale_factor=1)
+        tpage = tctx.new_page()
+        tpage.goto(PLATE_HTML_PATH.as_uri(), wait_until="load")
+        hero_uri = resolved[0][0] if resolved else ""
+        tpage.evaluate(
+            "async (d) => await window.renderThumbnail(d)",
+            {
+                "headline": script.thumbnail_headline,
+                "kicker": script.thumbnail_kicker,
+                "image_uri": hero_uri,
+            },
+        )
+        tpage.screenshot(path=str(thumb_png), type="png")
+        tctx.close()
+        browser.close()
+
+    subprocess.run(
+        ["ffmpeg", "-y", "-i", str(thumb_png), "-q:v", "2", str(thumb_jpg)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    return plate_paths, thumb_png, thumb_jpg
+
+
+def render_longform_video(
+    *,
+    plate_paths: list[Path],
+    chapters: list[LongFormChapter],
+    subtitles_ass: Path,
+    mastered_audio_wav: Path,
+    output_mp4: Path,
+    fps: int = 30,
+    fade_sec: float = 0.45,
+) -> dict[str, Any]:
+    """Assemble 1920x1080 multi-beat H.264 documentary with gentle gallery pan, smooth dissolves & burned .ass captions."""
+    flat = flatten_beats(chapters)
+    if len(plate_paths) != len(flat):
+        raise ValueError(f"plate_paths ({len(plate_paths)}) and visual beats ({len(flat)}) count mismatch.")
+
+    output_mp4.parent.mkdir(parents=True, exist_ok=True)
+    work_dir = output_mp4.parent
+    n = len(flat)
+
+    cmd: list[str] = ["ffmpeg", "-y"]
+    clip_durations: list[float] = []
+    spoken_durations: list[float] = []
+    for idx, (plate, (_ch, beat)) in enumerate(zip(plate_paths, flat)):
+        overscan_plate = plate.with_name(f"{plate.stem}_overscan.png")
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(plate.resolve()),
+                "-vf",
+                "scale=1984:1116:flags=lanczos",
+                "-frames:v",
+                "1",
+                str(overscan_plate.resolve()),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        spoken_dur = max(2.5, beat.end_sec - beat.start_sec)
+        spoken_durations.append(spoken_dur)
+        clip_dur = round(spoken_dur + (fade_sec if idx < n - 1 else 0.0), 3)
+        clip_durations.append(clip_dur)
+        cmd.extend(["-loop", "1", "-framerate", str(fps), "-t", f"{clip_dur:.3f}", "-i", str(overscan_plate.resolve())])
+
+    audio_idx = n
+    cmd.extend(["-i", str(mastered_audio_wav.resolve())])
+
+    pan_modes = [
+        ("64*t/{d}", "18"),
+        ("64*(1-t/{d})", "18"),
+        ("32", "36*t/{d}"),
+        ("64*t/{d}", "36*(1-t/{d})"),
+        ("32", "36*(1-t/{d})"),
+    ]
+
+    filter_parts: list[str] = []
+    for idx, dur in enumerate(clip_durations):
+        px_tmpl, py_tmpl = pan_modes[idx % len(pan_modes)]
+        px = px_tmpl.format(d=f"{dur:.3f}")
+        py = py_tmpl.format(d=f"{dur:.3f}")
+        filter_parts.append(f"[{idx}:v]crop=1920:1080:'{px}':'{py}',setsar=1,format=yuv420p[v{idx}]")
+
+    if n == 1:
+        last_label = "v0"
+    else:
+        acc_offset = 0.0
+        prev_label = "v0"
+        for idx in range(1, n):
+            acc_offset += spoken_durations[idx - 1]
+            out_label = f"xf{idx}"
+            filter_parts.append(
+                f"[{prev_label}][v{idx}]xfade=transition=fade:duration={fade_sec:.2f}:offset={acc_offset:.3f}[{out_label}]"
+            )
+            prev_label = out_label
+        last_label = prev_label
+
+    sub_rel = subtitles_ass.name if subtitles_ass.parent.resolve() == work_dir.resolve() else str(subtitles_ass.resolve())
+    filter_parts.append(
+        f"[{last_label}]ass={sub_rel},scale=in_range=full:out_range=tv,format=yuv420p[vout]"
+    )
+
+    cmd.extend(
+        [
+            "-filter_complex",
+            ";".join(filter_parts),
+            "-map",
+            "[vout]",
+            "-map",
+            f"{audio_idx}:a",
+            "-c:v",
+            "libx264",
+            "-profile:v",
+            "high",
+            "-level",
+            "4.1",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "21",
+            "-maxrate",
+            "6M",
+            "-bufsize",
+            "12M",
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            str(fps),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            str(VIDEO_SPEC.audio_sample_rate),
+            "-movflags",
+            "+faststart",
+            "-shortest",
+            str(output_mp4.resolve()),
+        ]
+    )
+
+    total_dur = chapters[-1].end_sec
+    logger.info("Rendering 16:9 documentary (%d chapters, %d visual beats, %.1fs) -> %s", len(chapters), n, total_dur, output_mp4)
+    proc = subprocess.run(cmd, cwd=str(work_dir), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"FFmpeg long-form render failed (code {proc.returncode}): {proc.stderr[-1400:]}")
+
+    return {
+        "chapters": len(chapters),
+        "visual_beats": n,
+        "duration_sec": round(total_dur, 3),
+        "fps": fps,
+        "resolution": "1920x1080",
+    }
