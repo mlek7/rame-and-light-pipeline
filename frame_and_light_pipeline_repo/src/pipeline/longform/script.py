@@ -201,18 +201,23 @@ Summary: {topic.summary}
 Suggested archival queries: {topic.wikimedia_queries}
 QA fixes required from prior attempt: {qa_feedback or 'None'}
 
-RETENTION & HOOK ENGINEERING RULES:
-1. COLD-OPEN MYSTERY HOOK (First 15 seconds of Chapter 1): Start IN MEDIAS RES with an impossible contradiction, jaw-dropping mystery, or high-stakes visual surprise! NEVER start with a sleepy textbook biography ("In 1826, photography was invented..."). Make the viewer NEED to know what happened next!
+VOX-EXPLAINER WRITING ARC & MIXED-MEDIA COLLAGE RULES (from vox-style-guide.md):
+1. VOX 5-STEP NARRATIVE ARC:
+   - Cold Open (Ch 1): Start IN MEDIAS RES with a concrete, surprising fact, visual contradiction, or question. Never "Today we're going to talk about..."
+   - Turn to Context (Ch 2): Signal the zoom-out ("To understand how, you have to go back to..." / "But that's not the whole story.").
+   - Escalating Explanation (Ch 3): Present tense for historical narrative, concrete numbers written as spoken words ("two million", "the year eighteen twenty-six"), follow a long sentence with a crisp three-word punch.
+   - Complication / Twist (Ch 4): The tension, cost, or irony ("But all of this depended on one fragile thing...").
+   - Resolution + Reframe (Ch 5): Land the plane by returning to the cold open with new meaning and a quotable closing line.
 2. EVERY CHAPTER MUST HAVE 5 DISTINCT VISUAL BEATS ("beats" array of 5 objects -> 25 total visual cuts across the video, ~6-9s per visual cut):
-   - Each beat has: beat_style, headline (< 9 words), callout_label (2-4 uppercase words), stat_value (short big stat like "8 HOURS" or "150,000" or "1936" when beat_style is "stat_interrupt", else ""), photo_query (a vivid, concrete 1-sentence photorealistic AI image generation prompt depicting THAT exact narrative moment—subject, historical period lighting, camera composition, mood, ZERO text inside image!), prefer_source ("wikimedia" | "openverse").
-   - Chapter 1 Beat 1 MUST use beat_style: "cold_open_hook" with a punchy curiosity headline (e.g. "TWO OPPOSITE SUNS IN ONE PHOTO").
-   - Mix beat_styles across beats: "cold_open_hook", "full_bleed_cinematic", "detail_zoom", "archival_split", "timeline_focus", "stat_interrupt", "quote_spotlight", "outro_card". End Chapters 1-4 with an open-loop curiosity bridge into the next chapter; ban finalizing phrases like "in conclusion" or "to summarize".
-3. STRUCTURE (5 Chapters):
+   - Each beat has: beat_style, headline (< 9 words), callout_label (2-4 uppercase words), stat_value (short big stat like "8 HOURS" or "1839" when beat_style is "stat_interrupt", else ""), photo_query (concrete historical subject/scene description for archival search or Vox paper-collage generation, ZERO text inside image!), prefer_source ("wikimedia" | "openverse").
+   - Chapter 1 Beat 1 MUST use beat_style: "cold_open_hook" with a punchy curiosity headline.
+   - Mix beat_styles across beats: "cold_open_hook", "full_bleed_cinematic", "detail_zoom", "archival_split", "timeline_focus", "stat_interrupt", "quote_spotlight", "outro_card". End Chapters 1-4 with an open-loop bridge; ban "in conclusion" or "to summarize".
+3. STRUCTURE (5 Chapters, ~150 wpm documentary pace):
    - Ch 1 (~120w): Visceral cold-open mystery + visual proof
-   - Ch 2 (~160w): The hidden world right before the breakthrough
-   - Ch 3 (~170w): The obsessive craft, accident, or human turning point
-   - Ch 4 (~160w): How it permanently rewired how humans see
-   - Ch 5 (~110w): Practical modern lesson for today's photographer + crisp sign-off
+   - Ch 2 (~160w): Turn to context — the hidden world before the breakthrough
+   - Ch 3 (~170w): Escalating craft, human obsession, or turning point
+   - Ch 4 (~160w): The complication / twist and cultural shockwave
+   - Ch 5 (~110w): Reframe of the hook + practical modern takeaway for today's photographer
 
 Return ONLY valid JSON with keys:
 - youtube_title (< 90 chars, high-curiosity editorial title)
@@ -224,12 +229,15 @@ Return ONLY valid JSON with keys:
 - evidence_claims: list of 5 concrete verifiable factual claims (dates, names, historical facts grounded in sources)
 - chapters: list of 4 to 6 objects (5 preferred) with keys: chapter_num (1..5), heading, year_badge, narration, pull_quote (< 14 words), callout_label, layout, wikimedia_query, beats (list of 5 VisualBeat objects)
 """
-        resp = client.models.generate_content(
-            model=self.settings.gemini_model,
+        from pipeline.ops.gemini_client import generate_json_text
+
+        raw_text = generate_json_text(
+            api_key=api_key,
             contents=prompt,
-            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.74),
+            preferred_model=self.settings.gemini_model,
+            temperature=0.74,
         )
-        raw = json.loads(resp.text or "{}")
+        raw = json.loads(raw_text or "{}")
         default_layouts = ["cold_open_hook", "archival_split", "timeline_focus", "quote_spotlight", "outro_card"]
         chapters: list[LongFormChapter] = []
         for idx, ch in enumerate(raw.get("chapters", [])):
@@ -343,8 +351,8 @@ Return ONLY valid JSON with keys:
                             beat_style="archival_split",
                             headline="The Dark Room Before Film",
                             callout_label="CAMERA OBSCURA",
-                            photo_query="dark room window beam of sunlight dust rays",
-                            prefer_source="openverse",
+                            photo_query="Camera obscura historical engraving",
+                            prefer_source="wikimedia",
                         ),
                         VisualBeat(
                             beat_style="stat_interrupt",
@@ -390,15 +398,15 @@ Return ONLY valid JSON with keys:
                             beat_style="full_bleed_cinematic",
                             headline="Sticky bitumen asphalt hardened wherever bright sunlight struck the metal.",
                             callout_label="SUN WRITING",
-                            photo_query="antique wooden bellows camera brass lens",
-                            prefer_source="openverse",
+                            photo_query="antique wooden folding camera lens",
+                            prefer_source="wikimedia",
                         ),
                         VisualBeat(
                             beat_style="quote_spotlight",
                             headline="A Bath of Lavender Oil",
                             callout_label="HELIOGRAPHY",
-                            photo_query="darkroom developing tray monochrome vintage print",
-                            prefer_source="openverse",
+                            photo_query="vintage photography darkroom film developing",
+                            prefer_source="wikimedia",
                         ),
                     ],
                 ),
@@ -461,8 +469,8 @@ Return ONLY valid JSON with keys:
                             beat_style="full_bleed_cinematic",
                             headline="Two centuries later, every phone is still a miniature dark room.",
                             callout_label="1826 → TODAY",
-                            photo_query="street photographer holding camera golden hour light",
-                            prefer_source="openverse",
+                            photo_query="photographer camera street photography",
+                            prefer_source="wikimedia",
                         ),
                         VisualBeat(
                             beat_style="stat_interrupt",

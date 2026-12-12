@@ -280,15 +280,14 @@ Return ONLY a valid JSON array of {count} objects. Each object MUST have:
 - factual_anchors (array of 1-2 accurate photography physics statements)
 - source_urls (array of 1-2 objects with keys "url" and "title" using real photography reference URLs from above or cambridgeincolour.com / photographylife.com)
 """
-            resp = client.models.generate_content(
-                model=self.settings.gemini_model,
+            from pipeline.ops.gemini_client import generate_json_text
+
+            raw = generate_json_text(
+                api_key=api_key,
                 contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.8,
-                ),
-            )
-            raw = resp.text or "[]"
+                preferred_model=self.settings.gemini_model,
+                temperature=0.8,
+            ) or "[]"
             parsed = json.loads(raw)
             return parsed if isinstance(parsed, list) else []
         except Exception as exc:

@@ -67,21 +67,24 @@ Factual Anchors: {topic.factual_anchors}
 Suggested Templates: {topic.suggested_templates}
 {feedback_note}
 
-STRICT RETENTION & VISUAL-COHERENCE RULES:
-1. KILLER 0-1.5s HOOK: The very first sentence MUST stop someone mid-scroll using a contrarian truth, a visual mistake, or a high-curiosity challenge (e.g. "Stop taking portraits at noon—you're killing the light." or "Your camera is lying about what's actually in focus."). NEVER use sleepy clichés like "Every great photograph begins..." or "Photography is an art...".
-2. VISUAL HOOK CARD (intro_sting): Set params.hook_kicker to a 2-3 word scroll-stopper (e.g. "STOP DOING THIS", "VISUAL TRUTH", "1-SECOND FIX") and params.hook_headline to a punchy 3-5 word uppercase visual hook directly matching the topic (e.g. "WHY YOUR PHOTOS LOOK FLAT").
-3. STORY-FIRST TEMPLATES (NO GENERIC REPETITIVE DIAGRAMS!):
+STRICT VOX-EXPLAINER WRITING ARC & VISUAL-COHERENCE RULES (from vox-style-guide.md):
+1. VOX 5-STEP ARC IN 24-32 SECONDS:
+   - Cold Open Hook (0-1.5s): Start inside a surprising concrete fact, visual mistake, or contrarian truth (NEVER "Every great photograph begins..." or "In this video...").
+   - Turn to Context: Zoom out cleanly ("To see why, look at..." or "But that's not the whole story.").
+   - Escalating Explanation + Complication: One clear throughline, concrete numbers spoken as words ("three hundred years"), present tense, follow a longer sentence with a crisp 3-word punch.
+   - Resolution + Loop Reframe: Return to the opening hook with new meaning so the final line flows grammatically back into Beat 1.
+2. VISUAL HOOK CARD (intro_sting): Set params.hook_kicker to a 2-3 word editorial stamp (e.g. "STOP DOING THIS", "VISUAL TRUTH", "1-SECOND FIX") and params.hook_headline to a punchy 3-5 word uppercase visual hook directly matching the topic.
+3. STORY-FIRST MIXED-MEDIA COLLAGE TEMPLATES (NO GENERIC REPETITIVE DIAGRAMS!):
    - Start with "intro_sting" (max 1.2s visual hook), end with "loop_outro", and pick 4 fast body scenes (1.8-3.5s each) for constant visual momentum.
-   - DEFAULT to our 3 story-driven templates so EVERY Short looks completely distinct and tailored to its script:
-     * "story_frame": Single uncropped 3:2 editorial photograph with custom params: badge (2-3 words), headline (3-6 words matching the spoken point), subnote (short takeaway), photo_query.
-     * "before_after": Dramatic two-photo visual comparison card with custom params: label (2-4 words), left_label (e.g. "BEFORE // HARSH NOON"), right_label (e.g. "AFTER // GOLDEN HOUR"), photo_query (the before/mistake shot), photo_query_b (the after/fixed shot).
-     * "stat_punch": Uncropped 3:2 photo paired with a bold punchline stat/principle card with custom params: badge (2-3 words), big_stat (1-3 punchy words like "1/1000 SEC", "NO COLOR", "SHIFT 2 FEET", "LOW SUN"), caption_note (4-7 words), photo_query.
-   - ONLY use technical optical diagrams ("aperture_iris", "shutter_curtain", "thirds_grid", "focal_depth", "light_prism", "exposure_meter") if the spoken line is LITERALLY teaching that exact camera mechanism (e.g. use "thirds_grid" ONLY for rule of thirds, "shutter_curtain" ONLY for shutter speed, "aperture_iris" ONLY for f-stops). NEVER slap an exposure meter or iris diagram onto an unrelated storytelling script!
-4. BESPOKE PHOTO PROMPTS PER SCENE (EVERY SCENE MUST BE DIFFERENT!):
-   - Every single scene MUST include params.photo_query as a concrete, specific photorealistic description matching THAT exact spoken line (name the exact subject, setting, lighting, and visual contrast—e.g. "high contrast black and white street portrait of an old musician in Paris rain with wet cobblestones" or "solitary silhouette walking across golden beach sunset long shadows").
-   - Every scene in the same video MUST describe a DIFFERENT subject/shot—never repeat the same scene description twice!
-   - Comparison scenes ("before_after", "shutter_curtain", "exposure_meter") MUST also include params.photo_query_b showing the contrasting after-shot.
-   - Never ask for text, labels, or watermarks inside the generated photograph!
+   - DEFAULT to our 3 story-driven collage templates so EVERY Short looks like a designed Vox magazine spread:
+     * "story_frame": White-bordered archival cutout with custom params: badge (2-3 words), headline (3-6 words matching the spoken point), subnote (short takeaway), photo_query.
+     * "before_after": Two-cutout editorial comparison linked by a curved vermillion arrow with custom params: label (2-4 words), left_label, right_label, photo_query, photo_query_b.
+     * "stat_punch": White-bordered cutout paired with a bold odometer stat/principle banner with custom params: badge (2-3 words), big_stat (1-3 punchy words), caption_note (4-7 words), photo_query.
+   - ONLY use technical optical diagrams ("aperture_iris", "shutter_curtain", "thirds_grid", "focal_depth", "light_prism", "exposure_meter") if the spoken line is LITERALLY teaching that exact camera mechanism.
+4. BESPOKE VISUAL PROMPTS PER SCENE (EVERY SCENE MUST BE DIFFERENT!):
+   - Every scene MUST include params.photo_query as a concrete, specific subject description matching THAT exact spoken line (naming subject, composition, focal point, and mood—never repeat the same subject twice).
+   - Comparison scenes ("before_after", "shutter_curtain", "exposure_meter") MUST also include params.photo_query_b for the contrasting after-shot.
+   - Never ask for text, labels, or watermarks inside the image!
 5. SEAMLESS LOOP ENDING: Final sentence flows grammatically back into the opening hook.
 6. STRUCTURE: Include 5-6 punchy caption_segments, each with: segment_id ("seg_1"...), en (string), el (null), role ("hook"|"body"|"loop_payoff"), emphasis_words (1-2 strong words).
 7. SCENES: Each scene has: scene_id ("sc_1"...), template, segment_ids (list of seg_ids), params (including photo_query, optional photo_query_b, and template-specific text fields).
@@ -89,15 +92,15 @@ STRICT RETENTION & VISUAL-COHERENCE RULES:
 9. Output ONLY valid JSON matching keys:
    title, hook_text, loop_connector, caption_segments, scenes, metadata (youtube_title, youtube_description, youtube_tags, instagram_caption, instagram_hashtags, tiktok_caption, tiktok_hashtags).
 """
-        resp = client.models.generate_content(
-            model=self.settings.gemini_model,
+        from pipeline.ops.gemini_client import generate_json_text
+
+        raw_text = generate_json_text(
+            api_key=api_key,
             contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=0.72,
-            ),
+            preferred_model=self.settings.gemini_model,
+            temperature=0.72,
         )
-        raw = json.loads(resp.text or "{}")
+        raw = json.loads(raw_text or "{}")
         segments: list[CaptionSegment] = []
         for idx, s in enumerate(raw.get("caption_segments", [])):
             if isinstance(s, dict):

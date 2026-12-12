@@ -78,7 +78,7 @@ class PipelineSettings(BaseSettings):
     max_weekly_longform_publishes: int = 4
     longform_enabled: bool = True
     shortform_enabled: bool = True
-    config_version: str = "v8.2"
+    config_version: str = "v9.0"
     strict_visual_matching: bool = True
     longform_publish_at: str | None = None
     shortform_publish_at: str | None = None

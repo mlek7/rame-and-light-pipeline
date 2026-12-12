@@ -220,11 +220,9 @@ class LongFormResearcher:
         if not api_key:
             return []
         try:
-            from google import genai  # type: ignore
-            from google.genai import types  # type: ignore
+            from pipeline.ops.gemini_client import generate_json_text
 
             self.guardrails.check_and_record_spend("llm", 0.0)
-            client = genai.Client(api_key=api_key)
             avoid = "\n".join(f"- {t}" for t in existing_titles[-30:]) or "- (none)"
             prompt = f"""
 Propose {count} captivating 5-minute YouTube documentary topics for "Frame & Light" about:
@@ -243,12 +241,13 @@ Return ONLY a JSON array of {count} objects with keys:
 - wikimedia_queries (array of 4 short search terms likely to find public-domain historical photos on Wikimedia Commons)
 - source_urls (array of 1-2 objects with "url" and "title", e.g. Wikipedia links)
 """
-            resp = client.models.generate_content(
-                model=self.settings.gemini_model,
+            raw_text = generate_json_text(
+                api_key=api_key,
                 contents=prompt,
-                config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.8),
+                preferred_model=self.settings.gemini_model,
+                temperature=0.8,
             )
-            parsed = json.loads(resp.text or "[]")
+            parsed = json.loads(raw_text or "[]")
             return parsed if isinstance(parsed, list) else []
         except Exception as exc:
             logger.warning("Gemini long-form research unavailable (%s); using curated archive.", exc)

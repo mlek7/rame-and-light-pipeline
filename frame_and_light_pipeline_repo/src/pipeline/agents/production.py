@@ -265,7 +265,7 @@ class ProductionAgent:
                 if existing and (str(existing).startswith("file://") or str(existing).startswith("data:")):
                     continue
 
-                # 1. Primary: Generate bespoke script-matched photograph via Cloudflare Workers AI FLUX.1-schnell ($0.00)
+                # 1. Primary: Generate bespoke script-matched vertical 9:16 photograph via Cloudflare FLUX.1-schnell ($0.00)
                 generated = generate_scene_image(
                     prompt_text,
                     photos_cache_dir,
@@ -274,7 +274,7 @@ class ProductionAgent:
                     cloudflare_api_token=cf_tok,
                     hf_token=hf_tok,
                     style_hint="editorial",
-                    orientation="portrait" if tmpl in {"story_frame", "intro_sting", "stat_punch"} else "landscape",
+                    orientation="portrait",
                 )
                 if generated is not None:
                     gen_p = Path(generated.local_path).resolve()
@@ -299,7 +299,7 @@ class ProductionAgent:
                     f"sc_{idx + 1:02d}_{key}",
                     used_urls=used_urls,
                     prefer="wikimedia_qi",
-                    orientation="wide",
+                    orientation="tall",
                     scene_context=f"{script.title} — {spoken_ctx or prompt_text}",
                     gemini_api_key=gemini_key,
                 )
@@ -348,6 +348,33 @@ class ProductionAgent:
                     if photo_path.exists():
                         params[key] = photo_path.as_uri()
                         params["_used_placeholder"] = True
+
+            # 4. Extract 2.5D After Effects depth layers (pixel-aligned 9:16 bg + foreground cutout + luminance)
+            from pipeline.media.depth_cutout import extract_depth_layers
+
+            depth_dir = photos_cache_dir / "depth_layers"
+            if params.get("photo_a"):
+                layers_a = extract_depth_layers(
+                    str(params["photo_a"]),
+                    depth_dir,
+                    f"sc_{idx + 1:02d}_a",
+                    target_size=(VIDEO_SPEC.width, VIDEO_SPEC.height),
+                    enable_cutout=(tmpl not in {"before_after", "shutter_curtain"}),
+                )
+                params["photo_a"] = layers_a.bg_uri
+                params["luminance_mode"] = layers_a.luminance_mode
+                if layers_a.has_cutout and layers_a.fg_uri:
+                    params["photo_a_fg"] = layers_a.fg_uri
+                    params["fg_top_pct"] = layers_a.fg_top_pct
+            if params.get("photo_b"):
+                layers_b = extract_depth_layers(
+                    str(params["photo_b"]),
+                    depth_dir,
+                    f"sc_{idx + 1:02d}_b",
+                    target_size=(VIDEO_SPEC.width, VIDEO_SPEC.height),
+                    enable_cutout=False,
+                )
+                params["photo_b"] = layers_b.bg_uri
 
     def produce(
         self,

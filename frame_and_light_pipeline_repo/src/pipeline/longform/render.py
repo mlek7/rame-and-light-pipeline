@@ -301,9 +301,9 @@ def build_ass_subtitles(
     output_ass: Path,
     voice_offset_sec: float = 0.40,
     max_words_per_line: int = 7,
-    max_chars_per_line: int = 48,
+    max_chars_per_line: int = 42,
 ) -> Path:
-    """Generate clean, word-synced editorial .ass subtitles anchored in the bottom safe zone."""
+    """Generate Vox-style burned-in .ass subtitles (bold white, heavy black outline, <=42 chars/line, vermillion active highlight)."""
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1920
@@ -313,7 +313,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: DocSub,Inter,48,&H00F0F5F5,&H00395DD9,&H64101010,&H64101010,-1,0,0,0,100,100,0.4,0,3,12,0,2,140,140,54,1
+Style: DocSub,Inter,56,&H00FFFFFF,&H00395DD9,&H00000000,&H96000000,-1,0,0,0,100,100,0.3,0,1,4,2,2,80,80,54,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -349,7 +349,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             for idx, w in enumerate(phrase):
                 token = _ass_escape(w.word)
                 if idx == active_idx:
-                    styled_parts.append(f"{{\\c&H00395DD9&}}{token}{{\\c&H00F0F5F5&}}")
+                    styled_parts.append(f"{{\\c&H00395DD9&}}{token}{{\\c&H00FFFFFF&}}")
                 else:
                     styled_parts.append(token)
             line_text = " ".join(styled_parts)
@@ -410,6 +410,18 @@ def render_plates_and_thumbnail(
         resolve_beat_image_uri(beat, ch, idx, assets_dir) for idx, (ch, beat) in enumerate(flat)
     ]
 
+    from pipeline.media.depth_cutout import extract_depth_layers
+
+    depth_dir = work_dir / "depth_layers"
+    depth_dir.mkdir(parents=True, exist_ok=True)
+    plate_depth_cache: dict[str, Any] = {}
+    thumb_depth_cache: dict[str, Any] = {}
+
+    def _get_depth(uri: str, key: str, size: tuple[int, int], cache: dict[str, Any]):
+        if uri not in cache:
+            cache[uri] = extract_depth_layers(uri, depth_dir, key, target_size=size, enable_cutout=True)
+        return cache[uri]
+
     thumb_png = work_dir / "thumbnail.png"
     thumb_jpg = work_dir / "thumbnail.jpg"
 
@@ -422,6 +434,7 @@ def render_plates_and_thumbnail(
 
         for idx, (ch, beat) in enumerate(flat):
             img_uri, attribution = resolved[idx]
+            dl = _get_depth(img_uri, f"plate_{idx + 1:02d}", (1920, 1080), plate_depth_cache)
             payload = {
                 "doc_title": script.youtube_title,
                 "era": topic.era,
@@ -434,7 +447,9 @@ def render_plates_and_thumbnail(
                 "pull_quote": ch.pull_quote,
                 "callout_label": beat.callout_label or ch.callout_label,
                 "layout": beat.beat_style,
-                "image_uri": img_uri,
+                "image_uri": dl.bg_uri or img_uri,
+                "fg_image_uri": dl.fg_uri or "",
+                "luminance_mode": dl.luminance_mode,
                 "attribution": attribution,
             }
             page.evaluate("async (d) => await window.renderPlate(d)", payload)
@@ -453,6 +468,7 @@ def render_plates_and_thumbnail(
             for v in variants[:3]:
                 img_idx = min(len(resolved) - 1, max(0, v.beat_index)) if resolved else 0
                 hero_uri = resolved[img_idx][0] if resolved else ""
+                tdl = _get_depth(hero_uri, f"thumb_{v.variant_id}", (1280, 720), thumb_depth_cache) if hero_uri else None
                 v_png = work_dir / f"thumbnail_{v.variant_id}.png"
                 tpage.evaluate(
                     "async (d) => await window.renderThumbnail(d)",
@@ -460,7 +476,9 @@ def render_plates_and_thumbnail(
                         "headline": v.headline,
                         "kicker": v.kicker,
                         "variant_style": v.variant_style,
-                        "image_uri": hero_uri,
+                        "image_uri": tdl.bg_uri if tdl else hero_uri,
+                        "fg_image_uri": (tdl.fg_uri or "") if tdl else "",
+                        "luminance_mode": tdl.luminance_mode if tdl else "dark",
                     },
                 )
                 tpage.screenshot(path=str(v_png), type="png")
@@ -470,13 +488,16 @@ def render_plates_and_thumbnail(
             logger.info("Auto-selected documentary thumbnail: %s (score=%.3f)", sel_info["selected"], sel_info["best_score"])
         else:
             hero_uri = resolved[0][0] if resolved else ""
+            tdl = _get_depth(hero_uri, "thumb_main", (1280, 720), thumb_depth_cache) if hero_uri else None
             tpage.evaluate(
                 "async (d) => await window.renderThumbnail(d)",
                 {
                     "headline": script.thumbnail_headline,
                     "kicker": script.thumbnail_kicker,
                     "variant_style": "full_bleed_hero",
-                    "image_uri": hero_uri,
+                    "image_uri": tdl.bg_uri if tdl else hero_uri,
+                    "fg_image_uri": (tdl.fg_uri or "") if tdl else "",
+                    "luminance_mode": tdl.luminance_mode if tdl else "dark",
                 },
             )
             tpage.screenshot(path=str(thumb_png), type="png")

@@ -1,14 +1,15 @@
 :root {
-  --bg-dark: #111110;
-  --surface: #1b1a18;
-  --paper-card: #f7f4ec;
-  --ink: #141413;
-  --cream: #f5f3ec;
-  --muted: #b5b0a4;
-  --yellow: #f6c82e;
-  --crimson: #e04d34;
-  --slate: #3b7ea1;
-  --hairline: rgba(245, 243, 236, 0.16);
+  /* After Effects Cinematic Vox 2.5D Palette (modeled on reference Short 30qXDNYWzzs) */
+  --bg-obsidian: #0e0c0a;
+  --crimson: #c41e2b;
+  --crimson-bright: #e02938;
+  --parchment: #f2e8d5;
+  --warm-gold: #f0c97a;
+  --ink: #12100e;
+  --white: #ffffff;
+  --sans: "Inter Display", "Inter", "DejaVu Sans", "Liberation Sans", sans-serif;
+  --serif: "Liberation Serif", "DejaVu Serif", Georgia, "Times New Roman", serif;
+  --mono: "DejaVu Sans Mono", "Liberation Mono", monospace;
 }
 
 * {
@@ -22,9 +23,9 @@ body {
   width: 1080px;
   height: 1920px;
   overflow: hidden;
-  background: var(--bg-dark);
-  color: var(--cream);
-  font-family: "Inter", "DejaVu Sans", "Liberation Sans", sans-serif;
+  background: var(--bg-obsidian);
+  color: var(--white);
+  font-family: var(--sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: geometricPrecision;
 }
@@ -34,68 +35,113 @@ body {
   width: 1080px;
   height: 1920px;
   overflow: hidden;
-  background: var(--bg-dark);
+  background: var(--bg-obsidian);
 }
 
-/* Full-bleed 9:16 ambient hero photo layer (eliminates empty beige margins) */
-#bg-photo-layer {
-  position: absolute;
-  inset: -44px;
-  z-index: 1;
-  overflow: hidden;
-  will-change: transform;
-}
-
-#bg-photo-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  filter: brightness(0.42) contrast(1.12) saturate(1.06);
-  transform-origin: center center;
-}
-
-/* Editorial darkroom gradient scrim so foreground visuals & captions pop */
-#bg-scrim {
+/* Persistent fast-composited HTML layers for 25x faster 2.5D rendering (zero per-frame PNG re-decoding!) */
+.cinema-img {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  width: 1080px;
+  height: 1920px;
+  object-fit: cover;
+  transform-origin: 50% 50%;
+  will-change: transform;
+  pointer-events: none;
+  display: none;
+}
+
+#bg-img-b { z-index: 4; }
+#bg-img-a { z-index: 5; }
+
+#top-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(12, 9, 6, 0.56) 0%, rgba(12, 9, 6, 0.14) 36%, transparent 60%);
+}
+
+/* Z-Layer 9: Giant Stacked Crimson/Parchment Typography SANDWICHED BEHIND Foreground Subject Cutout! */
+#hero-text-svg {
+  position: absolute;
+  inset: 0;
+  width: 1080px;
+  height: 1920px;
+  z-index: 9;
+  pointer-events: none;
+}
+
+/* Z-Layer 14: 2.5D Foreground Subject Cutout (passes IN FRONT of #hero-text-svg!) */
+#fg-img-a { z-index: 14; }
+
+/* Z-Layer 18: Lightweight vector FX / optical reticles / wipe bars / subnote bar */
+#scene-svg {
+  position: absolute;
+  inset: 0;
+  width: 1080px;
+  height: 1920px;
+  z-index: 18;
+  pointer-events: none;
+}
+
+/* Mottled vintage archival paper / linen texture alpha-blended over full-bleed footage (fast CPU compositing) */
+#paper-texture {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+  pointer-events: none;
+  opacity: 0.14;
+  background-size: 540px 540px;
+  background-repeat: repeat;
+}
+
+/* Deep cinematic espresso vignette + clean bottom scrim for documentary subtitles */
+#cinematic-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 26;
   pointer-events: none;
   background:
-    radial-gradient(circle at 50% 38%, rgba(17, 17, 16, 0.12) 0%, rgba(12, 12, 11, 0.72) 82%),
-    linear-gradient(180deg, rgba(12, 12, 11, 0.76) 0%, rgba(12, 12, 11, 0.18) 28%, rgba(12, 12, 11, 0.24) 60%, rgba(10, 10, 9, 0.92) 86%, rgba(10, 10, 9, 0.98) 100%);
+    radial-gradient(ellipse at 50% 42%, transparent 48%, rgba(12, 9, 6, 0.58) 100%),
+    linear-gradient(180deg,
+      rgba(10, 8, 6, 0.44) 0%,
+      rgba(10, 8, 6, 0.0) 16%,
+      rgba(10, 8, 6, 0.0) 64%,
+      rgba(10, 8, 6, 0.72) 84%,
+      rgba(10, 8, 6, 0.88) 100%
+    );
 }
 
-/* Subtle architectural drafting grid */
-#parallax-bg {
+/* Fine 10fps tactile 35mm archival film grain (fast alpha blend) */
+#grain-overlay {
   position: absolute;
-  inset: -48px;
+  inset: -64px;
+  z-index: 46;
   pointer-events: none;
-  z-index: 4;
-  background-image:
-    linear-gradient(to right, rgba(245, 243, 236, 0.035) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(245, 243, 236, 0.035) 1px, transparent 1px);
-  background-size: 108px 108px;
-  will-change: transform;
+  opacity: 0.045;
+  background-repeat: repeat;
 }
 
-/* Smooth 30fps camera rig (no choppy 12fps jitter) */
-#camera-rig {
+/* Crisp dark film-shutter blink between scenes */
+#transition-overlay {
   position: absolute;
   inset: 0;
-  transform-origin: 50% 45%;
-  z-index: 10;
-  will-change: transform;
+  background: #0d0a08;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 44;
 }
 
-/* Minimalist top progress bar & brand indicator inside 9:16 safe zone */
+/* Understated editorial top progress hairline + brand/TC strictly inside 9:16 safe zone */
 #hud-layer {
   position: absolute;
-  left: 80px;
-  right: 80px;
-  top: 254px;
-  height: 58px;
+  left: 84px;
+  right: 84px;
+  top: 256px;
+  height: 48px;
   pointer-events: none;
-  z-index: 24;
+  z-index: 34;
 }
 
 .progress-track {
@@ -103,177 +149,143 @@ body {
   top: 0;
   left: 0;
   right: 0;
-  height: 4px;
-  background: rgba(245, 243, 236, 0.18);
-  border-radius: 2px;
+  height: 3px;
+  background: rgba(242, 232, 213, 0.24);
   overflow: hidden;
+  border-radius: 2px;
 }
 
 .progress-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, var(--yellow) 0%, var(--crimson) 100%);
+  background: var(--crimson-bright);
 }
 
 .hud-top-meta {
   position: absolute;
-  top: 14px;
+  top: 12px;
   left: 0;
   right: 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
-  font-size: 16px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  color: rgba(245, 243, 236, 0.84);
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: rgba(242, 232, 213, 0.82);
   text-transform: uppercase;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
 }
 
 .hud-badge {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  color: var(--cream);
+  color: rgba(255, 255, 255, 0.90);
 }
 
 .hud-dot {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--crimson);
-  box-shadow: 0 0 10px rgba(224, 77, 52, 0.85);
+  background: var(--crimson-bright);
 }
 
-/* Expanded hero visual stage */
-#scene-stage {
-  position: absolute;
-  left: 60px;
-  top: 312px;
-  width: 960px;
-  height: 836px;
-  z-index: 12;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-#scene-svg {
-  width: 960px;
-  height: 836px;
-  overflow: visible;
-}
-
+/* Understated scene chapter micro-tag neatly above captions */
 #scene-tag {
   position: absolute;
-  left: 80px;
-  right: 80px;
-  top: 1146px;
+  left: 84px;
+  right: 84px;
+  top: 1218px;
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 10px;
-  font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+  gap: 12px;
+  font-family: var(--mono);
   font-size: 15px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
+  font-weight: 700;
+  letter-spacing: 0.22em;
   text-transform: uppercase;
-  color: rgba(245, 243, 236, 0.78);
-  z-index: 16;
+  color: rgba(242, 232, 213, 0.78);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92);
+  z-index: 34;
 }
 
-#scene-tag .fig-chip {
-  background: var(--yellow);
-  color: var(--ink);
-  padding: 3px 9px;
-  border-radius: 2px;
-  font-weight: 900;
+#scene-tag .fig-rule {
+  width: 24px;
+  height: 2px;
+  background: var(--crimson-bright);
 }
 
-/* Strict 9:16 Safe-Zone Kinetic Captions:
-   top >= 250px, bottom <= 1520px, left >= 80px, right <= 1000px */
+/* Clean Cinematic Documentary Captions strictly inside 9:16 Safe Zone
+   Allowed QA bounds: top >= 250px, bottom <= 1520px, left >= 80px, right <= 1000px */
 #caption-safe-zone {
   position: absolute;
-  left: 96px;
-  width: 888px;
-  top: 1196px;
-  height: 290px;
+  left: 92px;
+  width: 896px;
+  top: 1258px;
+  height: 246px;
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 32;
+  z-index: 38;
   overflow: hidden;
 }
 
 #caption-box {
-  max-width: 868px;
-  max-height: 274px;
+  max-width: 880px;
+  max-height: 234px;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  align-items: center;
-  column-gap: 12px;
-  row-gap: 10px;
+  align-items: baseline;
+  column-gap: 14px;
+  row-gap: 8px;
   text-align: center;
-  padding: 10px 14px;
+  padding: 8px 16px;
 }
 
 .cap-word {
   position: relative;
   display: inline-block;
-  font-size: 56px;
-  font-weight: 900;
-  line-height: 1.14;
+  font-family: var(--sans);
+  font-size: 52px;
+  font-weight: 800;
+  line-height: 1.18;
   letter-spacing: -0.02em;
-  text-transform: uppercase;
-  color: rgba(245, 243, 236, 0.45);
-  text-shadow: 0 4px 16px rgba(0, 0, 0, 0.85);
-  padding: 3px 10px;
-  border-radius: 6px;
-  transform-origin: center center;
+  color: rgba(248, 243, 234, 0.72);
+  text-shadow:
+    0px 4px 18px rgba(0, 0, 0, 0.96),
+    0px 2px 4px rgba(0, 0, 0, 0.94);
+  padding: 2px 4px;
+  transform-origin: center bottom;
 }
 
 .cap-word.spoken {
-  color: var(--cream);
+  color: #ffffff;
 }
 
 .cap-word.active {
-  background: var(--yellow);
-  color: var(--ink);
-  text-shadow: none;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48);
+  color: var(--warm-gold);
+  text-shadow:
+    0px 4px 20px rgba(0, 0, 0, 0.98),
+    0px 0px 18px rgba(240, 201, 122, 0.36);
+}
+
+.cap-word.active.emphasis {
+  color: #ff4d5a;
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 700;
+  text-shadow:
+    0px 4px 22px rgba(0, 0, 0, 0.98),
+    0px 0px 22px rgba(224, 41, 56, 0.45);
 }
 
 .cap-word.emphasis:not(.active) {
-  color: var(--yellow);
-}
-
-#paper-vignette {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 45;
-  background: radial-gradient(circle at 50% 45%, transparent 56%, rgba(0, 0, 0, 0.42) 100%);
-}
-
-/* Tactile analog film grain shifted gently at 12fps */
-#grain-overlay {
-  position: absolute;
-  inset: -64px;
-  opacity: 0.055;
-  mix-blend-mode: overlay;
-  pointer-events: none;
-  z-index: 50;
-  background-repeat: repeat;
-}
-
-/* Crisp darkroom shutter blink (0.06s) */
-#transition-overlay {
-  position: absolute;
-  inset: 0;
-  background: #0b0b0a;
-  opacity: 0;
-  pointer-events: none;
-  z-index: 42;
+  color: #f6ead4;
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 700;
 }

@@ -322,6 +322,11 @@ class LongFormOrchestrator:
             cf_id = self.settings.resolve_secret("cloudflare_account_id")
             cf_tok = self.settings.resolve_secret("cloudflare_api_token")
             hf_tok = self.settings.resolve_secret("hf_token")
+            if not (cf_id and cf_tok) and not hf_tok:
+                logger.warning(
+                    "CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN not set — Engine A running stock-archival-only mode "
+                    "(add free Cloudflare Workers AI secrets for instant bespoke AI reconstructions on rejected beats)."
+                )
             beat_counter = 0
             registered_assets = []
 
@@ -366,7 +371,7 @@ class LongFormOrchestrator:
                                     ai_generated=False,
                                 )
                                 beat.image = img_obj
-                                if b_idx == 0:
+                                if ch.image is None:
                                     ch.image = img_obj
                                 continue
 
@@ -404,8 +409,51 @@ class LongFormOrchestrator:
                             ai_generated=True,
                         )
                         beat.image = img_obj
-                        if b_idx == 0:
+                        if ch.image is None:
                             ch.image = img_obj
+                        continue
+
+                    # Chapter-level historical Wikimedia recovery when Cloudflare AI is not configured
+                    chap_q = (ch.wikimedia_query or "").strip()
+                    if chap_q and chap_q.lower() != query.lower():
+                        recovered = fetch_topic_photo(
+                            chap_q,
+                            archival_dir,
+                            f"beat_{beat_counter:02d}_chrec",
+                            used_urls=used_urls,
+                            prefer="wikimedia",
+                            orientation="wide",
+                            allow_historical_engraving=True,
+                            scene_context=f"{topic.title} — {ch.heading} ({chap_q})",
+                            gemini_api_key=gemini_key,
+                            min_match_score=5,
+                        )
+                        if recovered is not None:
+                            img_p = Path(recovered.local_path)
+                            ok, _, _, _ = validate_image_asset(img_p)
+                            if ok:
+                                rec = self.asset_registry.register_asset(
+                                    pipeline_type="LONG_FORM",
+                                    video_id=video_id,
+                                    scene_id=scene_id,
+                                    file_path=img_p,
+                                    source_url=recovered.source_url,
+                                    source=recovered.provider,
+                                    attribution=recovered.attribution,
+                                    ai_generated=False,
+                                )
+                                if rec.validation_status == "VALID":
+                                    registered_assets.append(rec)
+                                    img_obj = ArchivalImage(
+                                        local_path=recovered.local_path,
+                                        source_url=recovered.source_url,
+                                        title=recovered.title,
+                                        attribution=recovered.attribution,
+                                        ai_generated=False,
+                                    )
+                                    beat.image = img_obj
+                                    if ch.image is None:
+                                        ch.image = img_obj
 
             missing_beats = [
                 f"Ch.{ch.chapter_num}:{b.headline or b.beat_style}"

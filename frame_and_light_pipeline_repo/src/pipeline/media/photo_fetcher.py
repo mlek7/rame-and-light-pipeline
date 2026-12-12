@@ -334,40 +334,43 @@ def _pick_best_with_gemini_vision(
     scene_context: str,
     api_key: str | None,
     *,
-    min_match_score: int = 7,
-) -> int | None:
-    """Strict Gemini Vision art director: scores candidates 0-10 and REJECTS all (returns None) if none genuinely match the script."""
+    min_match_score: int = 6,
+) -> tuple[int | None, str]:
+    """Strict Gemini Vision art director: scores candidates 0-10, rejects off-topic stock, and suggests a refined search query on miss."""
     if not candidates:
-        return None
+        return None, ""
     if not api_key:
-        return 0
+        return 0, ""
     try:
-        from google import genai  # type: ignore
         from google.genai import types  # type: ignore
 
-        client = genai.Client(api_key=api_key)
+        from pipeline.ops.gemini_client import generate_json_text
+
         parts: list[Any] = [
-            f"""You are a strict documentary photography director verifying images for a scene about: "{scene_context}".
+            f"""You are a documentary photography director verifying images for a scene about: "{scene_context}".
 Review these {len(candidates)} candidate photograph(s) (indexed 0 to {len(candidates) - 1}).
 Rules:
-1. Score how accurately the best candidate depicts "{scene_context}" from 0 to 10 (era, subject, lighting, visual concept).
-2. REJECT any off-topic photo, wrong historical era (e.g., modern cars/neon for 19th-century history), text/watermarks, or irrelevant objects.
-3. If NO candidate scores >= {min_match_score}, return {{"best_index": -1, "match_score": 0, "reason": "none match"}}.
-Return ONLY JSON: {{"best_index": 0, "match_score": 8, "reason": "short explanation"}}"""
+1. Score how well the best candidate illustrates "{scene_context}" from 0 to 10 (relevant subject, mood, era, or visual metaphor).
+2. REJECT clearly off-topic photos (animals, random modern billboards, boiler rooms, unrelated snapshots, watermarks).
+3. Accept strong thematic or historical documentary matches scoring >= {min_match_score}.
+4. If NO candidate scores >= {min_match_score}, ALSO provide "retry_query": a concrete 2-3 word Wikimedia Commons search phrase likely to return an authentic photograph or historical engraving for this scene.
+Return ONLY JSON: {{"best_index": 0, "match_score": 8, "reason": "short explanation", "retry_query": ""}}"""
         ]
         for idx, (cand, raw_bytes) in enumerate(candidates):
             mime = "image/png" if raw_bytes.startswith(b"\x89PNG") else "image/jpeg"
             parts.append(f"Candidate {idx} ({cand.title}):")
             parts.append(types.Part.from_bytes(data=raw_bytes, mime_type=mime))
 
-        resp = client.models.generate_content(
-            model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+        raw_text = generate_json_text(
+            api_key=api_key,
             contents=parts,
-            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.1),
+            preferred_model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
+            temperature=0.1,
         )
-        parsed = json.loads(resp.text or "{}")
+        parsed = json.loads(raw_text or "{}")
         best = int(parsed.get("best_index", -1))
         score = int(parsed.get("match_score", 0))
+        retry_q = str(parsed.get("retry_query") or "").strip()
         if best < 0 or score < min_match_score:
             logger.info(
                 "Gemini Vision REJECTED all %d stock candidates for %r (score=%d < %d): %s",
@@ -377,12 +380,59 @@ Return ONLY JSON: {{"best_index": 0, "match_score": 8, "reason": "short explanat
                 min_match_score,
                 parsed.get("reason", ""),
             )
-            return None
+            return None, retry_q
         if 0 <= best < len(candidates):
-            return best
+            return best, ""
     except Exception as exc:
         logger.debug("Gemini Vision photo picker skipped (%s); using top relevance score.", exc)
-    return 0
+    return 0, ""
+
+
+def _collect_candidates(
+    clean_q: str,
+    *,
+    seen: set[str],
+    prefer: str,
+    orientation: str | None,
+    allow_historical_engraving: bool,
+) -> list[_Candidate]:
+    word_count = len(clean_q.split())
+    search_tiers: list[str] = []
+    if word_count <= 4:
+        search_tiers.append(clean_q)
+    kw3 = extract_search_keywords(clean_q, max_words=3)
+    kw2 = extract_search_keywords(clean_q, max_words=2)
+    for tier in (kw3, kw2):
+        if tier and tier not in search_tiers:
+            search_tiers.append(tier)
+
+    pool: list[_Candidate] = []
+    for tier_idx, q in enumerate(search_tiers):
+        pool.extend(_search_pexels(q, used_urls=seen, orientation=orientation))
+
+        if prefer == "wikimedia":
+            pool.extend(_search_wikimedia(q, used_urls=seen, orientation=orientation, quality_only=False, allow_historical_engraving=allow_historical_engraving))
+            pool.extend(_search_wikimedia(q, used_urls=seen, orientation=orientation, quality_only=True, allow_historical_engraving=allow_historical_engraving))
+            pool.extend(_search_openverse(q, used_urls=seen, orientation=orientation))
+        else:
+            pool.extend(_search_wikimedia(q, used_urls=seen, orientation=orientation, quality_only=True))
+            pool.extend(_search_openverse(q, used_urls=seen, orientation=orientation))
+            pool.extend(_search_wikimedia(q, used_urls=seen, orientation=orientation, quality_only=False))
+
+        if len(pool) >= 2:
+            break
+        if not pool and tier_idx == len(search_tiers) - 1:
+            pool.extend(_search_wikimedia(q, used_urls=seen, orientation=None, quality_only=True))
+            pool.extend(_search_openverse(q, used_urls=seen, orientation=None))
+
+    pool.sort(key=lambda c: c.score, reverse=True)
+    deduped: list[_Candidate] = []
+    seen_cands: set[str] = set()
+    for c in pool:
+        if c.img_url not in seen_cands:
+            seen_cands.add(c.img_url)
+            deduped.append(c)
+    return deduped
 
 
 def fetch_topic_photo(
@@ -396,6 +446,8 @@ def fetch_topic_photo(
     allow_historical_engraving: bool = False,
     scene_context: str = "",
     gemini_api_key: str | None = None,
+    min_match_score: int = 6,
+    _allow_retry: bool = True,
 ) -> FetchedPhoto | None:
     """Fetch a unique, aspect-matched, visually verified real photograph ($0.00)."""
     clean_q = re.sub(r"[^\w\s\-']", " ", query).strip()
@@ -405,52 +457,16 @@ def fetch_topic_photo(
     dest_path = dest_dir / f"{filename}.jpg"
     api_key = gemini_api_key or os.environ.get("GEMINI_API_KEY")
 
-    # Build progressive search terms: if input is a long AI prompt sentence (>4 words), distill crisp keywords first!
-    word_count = len(clean_q.split())
-    search_tiers: list[str] = []
-    if word_count <= 4:
-        search_tiers.append(clean_q)
-    kw3 = extract_search_keywords(clean_q, max_words=3)
-    kw2 = extract_search_keywords(clean_q, max_words=2)
-    for tier in (kw3, kw2):
-        if tier and tier not in search_tiers:
-            search_tiers.append(tier)
-
-    # Gather ranked candidates across free curated photography sources
-    pool: list[_Candidate] = []
-    for tier_idx, q in enumerate(search_tiers):
-        pool.extend(_search_pexels(q, used_urls=seen, orientation=orientation))
-
-        if prefer == "wikimedia":
-            pool.extend(_search_wikimedia(q, used_urls=seen, orientation=orientation, quality_only=False, allow_historical_engraving=allow_historical_engraving))
-            pool.extend(_search_wikimedia(q, used_urls=seen, orientation=orientation, quality_only=True, allow_historical_engraving=allow_historical_engraving))
-            pool.extend(_search_openverse(q, used_urls=seen, orientation=orientation))
-        else:
-            # Curated peer-reviewed Wikimedia Quality Images FIRST (avoids amateur Flickr noise!)
-            pool.extend(_search_wikimedia(q, used_urls=seen, orientation=orientation, quality_only=True))
-            pool.extend(_search_openverse(q, used_urls=seen, orientation=orientation))
-            pool.extend(_search_wikimedia(q, used_urls=seen, orientation=orientation, quality_only=False))
-
-        if len(pool) >= 2:
-            break
-        # On the final broadest keyword tier, relax strict orientation filter if still empty
-        if not pool and tier_idx == len(search_tiers) - 1:
-            pool.extend(_search_wikimedia(q, used_urls=seen, orientation=None, quality_only=True))
-            pool.extend(_search_openverse(q, used_urls=seen, orientation=None))
-
-    if not pool:
+    deduped = _collect_candidates(
+        clean_q,
+        seen=seen,
+        prefer=prefer,
+        orientation=orientation,
+        allow_historical_engraving=allow_historical_engraving,
+    )
+    if not deduped:
         return None
 
-    # Deduplicate candidate URLs while keeping highest-scored hits first
-    pool.sort(key=lambda c: c.score, reverse=True)
-    deduped: list[_Candidate] = []
-    seen_cands: set[str] = set()
-    for c in pool:
-        if c.img_url not in seen_cands:
-            seen_cands.add(c.img_url)
-            deduped.append(c)
-
-    # Download up to 3 valid candidates if Gemini Vision is available, else just the top valid 1
     target_n = 3 if api_key else 1
     downloaded: list[tuple[_Candidate, bytes]] = []
     for cand in deduped[:8]:
@@ -463,9 +479,30 @@ def fetch_topic_photo(
     if not downloaded:
         return None
 
-    chosen_idx = _pick_best_with_gemini_vision(downloaded, scene_context or clean_q, api_key)
+    chosen_idx, retry_q = _pick_best_with_gemini_vision(
+        downloaded,
+        scene_context or clean_q,
+        api_key,
+        min_match_score=min_match_score,
+    )
     if chosen_idx is None:
+        if _allow_retry and retry_q and retry_q.lower() != clean_q.lower():
+            logger.info("Retrying Wikimedia/Openverse with Gemini-refined query: %r", retry_q)
+            return fetch_topic_photo(
+                retry_q,
+                dest_dir,
+                filename,
+                used_urls=seen,
+                prefer="wikimedia",
+                orientation=orientation,
+                allow_historical_engraving=True,
+                scene_context=scene_context or clean_q,
+                gemini_api_key=api_key,
+                min_match_score=max(5, min_match_score - 1),
+                _allow_retry=False,
+            )
         return None
+
     best_cand, best_bytes = downloaded[chosen_idx]
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     dest_path.write_bytes(best_bytes)

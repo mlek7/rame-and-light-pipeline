@@ -34,24 +34,43 @@ def _is_valid_image_bytes(data: bytes) -> bool:
     )
 
 
+VOX_CINEMATIC_SUFFIX = (
+    "Cinematic vintage 35mm film editorial photograph in moody After Effects Vox documentary style: "
+    "sharp centered foreground subject with shallow depth of field and atmospheric softly blurred background, "
+    "dramatic directional window light or warm golden-hour rim lighting, aged sepia and warm parchment highlights "
+    "balanced with deep rich espresso shadows, fine authentic archival film grain and subtle vintage paper texture, "
+    "generous atmospheric headroom in the upper third for editorial display typography behind the subject. "
+    "Strictly no text, no letters, no words, no watermarks, no white borders, no Polaroid frames, no cartoon illustration."
+)
+VOX_COLLAGE_SUFFIX = VOX_CINEMATIC_SUFFIX
+
+
 def _format_flux_prompt(scene_prompt: str, style_hint: str = "editorial", orientation: str = "landscape") -> str:
-    """Turn a scene description into a vivid, clean FLUX.1-schnell photographic prompt with zero baked text."""
+    """Turn a scene description into a cinematic 2.5D vintage film photograph matching the After Effects Vox style."""
     core = scene_prompt.strip().rstrip(".")
+    aspect_note = (
+        "Full-bleed vertical 9:16 portrait framing, centered hero subject rising from the lower two-thirds with open atmospheric background behind their head and shoulders."
+        if orientation == "portrait"
+        else "Full-bleed widescreen 16:9 cinematic documentary framing, dramatic foreground subject separated from an atmospheric depth-blurred background."
+    )
     if style_hint == "historical":
         return (
-            f"Museum-grade historical editorial photograph reconstructing: {core}. "
-            "Rich authentic period lighting, natural 35mm film grain, dramatic chiaroscuro shadows, "
-            "wide horizontal composition, subject fully framed inside edges, strictly no text, no captions, no watermark."
+            f"Authentic archival period cinema still depicting: {core}. "
+            f"Historically faithful wardrobe, lighting, and atmosphere. {aspect_note} "
+            f"{VOX_CINEMATIC_SUFFIX}"
         )
     return (
-        f"Award-winning 35mm editorial photograph: {core}. "
-        "Shot on Leica M6 with natural optics, rich contrast, authentic color grading, "
-        + ("vertical portrait 4:5 editorial composition with centered visual hero and clean headroom, strictly no text, no letters, no watermark." if orientation == "portrait" else "wide 3:2 horizontal composition with generous breathing room around subject, strictly no text, no letters, no watermark.")
+        f"Editorial documentary photography scene depicting: {core}. "
+        f"{aspect_note} {VOX_CINEMATIC_SUFFIX}"
     )
 
 
-def _normalize_to_3x2_jpeg(raw_path: Path, final_jpg: Path, target_w: int = 1200, target_h: int = 800) -> Path:
-    """Convert any generated PNG/JPEG cleanly into a crisp 3:2 landscape JPEG matching our frames with zero edge crop."""
+def _normalize_to_aspect_jpeg(raw_path: Path, final_jpg: Path, orientation: str = "landscape") -> Path:
+    """Convert any generated PNG/JPEG cleanly into crisp 9:16 portrait (Shorts) or 16:9 landscape (Long-Form)."""
+    if orientation == "portrait":
+        target_w, target_h = 1080, 1920
+    else:
+        target_w, target_h = 1600, 900
     subprocess.run(
         [
             "ffmpeg",
@@ -82,6 +101,7 @@ def _generate_cloudflare_flux(
     account_id: str,
     api_token: str,
     steps: int = 6,
+    orientation: str = "landscape",
 ) -> GeneratedImage | None:
     """Generate a watermark-free photorealistic image via Cloudflare Workers AI FLUX.1-schnell ($0.00, 10k free neurons/day)."""
     url = f"https://api.cloudflare.com/client/v4/accounts/{account_id.strip()}/ai/run/{CF_FLUX_MODEL}"
@@ -119,7 +139,7 @@ def _generate_cloudflare_flux(
                 dest_jpg.parent.mkdir(parents=True, exist_ok=True)
                 tmp_raw = dest_jpg.with_suffix(".raw.img")
                 tmp_raw.write_bytes(raw_bytes)
-                _normalize_to_3x2_jpeg(tmp_raw, dest_jpg)
+                _normalize_to_aspect_jpeg(tmp_raw, dest_jpg, orientation=orientation)
                 return GeneratedImage(
                     local_path=str(dest_jpg),
                     prompt=prompt,
@@ -131,7 +151,9 @@ def _generate_cloudflare_flux(
     return None
 
 
-def _generate_huggingface_flux(prompt: str, dest_jpg: Path, *, hf_token: str) -> GeneratedImage | None:
+def _generate_huggingface_flux(
+    prompt: str, dest_jpg: Path, *, hf_token: str, orientation: str = "landscape"
+) -> GeneratedImage | None:
     """Optional free fallback via Hugging Face Inference Providers (FLUX.1-schnell)."""
     url = "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
     try:
@@ -145,7 +167,7 @@ def _generate_huggingface_flux(prompt: str, dest_jpg: Path, *, hf_token: str) ->
             dest_jpg.parent.mkdir(parents=True, exist_ok=True)
             tmp_raw = dest_jpg.with_suffix(".raw.img")
             tmp_raw.write_bytes(resp.content)
-            _normalize_to_3x2_jpeg(tmp_raw, dest_jpg)
+            _normalize_to_aspect_jpeg(tmp_raw, dest_jpg, orientation=orientation)
             return GeneratedImage(
                 local_path=str(dest_jpg),
                 prompt=prompt,
@@ -178,7 +200,13 @@ def generate_scene_image(
     cf_id = (cloudflare_account_id or os.environ.get("CLOUDFLARE_ACCOUNT_ID") or "").strip()
     cf_tok = (cloudflare_api_token or os.environ.get("CLOUDFLARE_API_TOKEN") or "").strip()
     if cf_id and cf_tok:
-        gen = _generate_cloudflare_flux(full_prompt, dest_jpg, account_id=cf_id, api_token=cf_tok)
+        gen = _generate_cloudflare_flux(
+            full_prompt,
+            dest_jpg,
+            account_id=cf_id,
+            api_token=cf_tok,
+            orientation=orientation,
+        )
         if gen is not None:
             return gen
     elif cf_id or cf_tok:
@@ -188,7 +216,12 @@ def generate_scene_image(
 
     hf_tok = (hf_token or os.environ.get("HF_TOKEN") or "").strip()
     if hf_tok:
-        gen = _generate_huggingface_flux(full_prompt, dest_jpg, hf_token=hf_tok)
+        gen = _generate_huggingface_flux(
+            full_prompt,
+            dest_jpg,
+            hf_token=hf_tok,
+            orientation=orientation,
+        )
         if gen is not None:
             return gen
 
