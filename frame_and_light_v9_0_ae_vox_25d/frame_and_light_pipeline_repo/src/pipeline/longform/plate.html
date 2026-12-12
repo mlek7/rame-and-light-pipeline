@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Frame &amp; Light — Cinematic 2.5D Vox Documentary Stage</title>
+  <style>
+    :root {
+      --bg: #0e0c0a;
+      --crimson: #c41e2b;
+      --crimson-bright: #e02938;
+      --parchment: #f3e8d5;
+      --gold: #f0c97a;
+      --ink: #12100e;
+      --sans: "Inter Display", "Inter", "DejaVu Sans", "Liberation Sans", sans-serif;
+      --serif: "Liberation Serif", "DejaVu Serif", Georgia, "Times New Roman", serif;
+      --mono: "DejaVu Sans Mono", "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: #ffffff;
+      font-family: var(--sans); -webkit-font-smoothing: antialiased;
+    }
+
+    /* ======================== 1920x1080 FULL-BLEED CINEMATIC 2.5D STAGE ======================== */
+    .stage {
+      position: relative; width: 1920px; height: 1080px;
+      background: var(--bg); overflow: hidden;
+    }
+
+    .bg-photo {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; z-index: 1;
+      filter: contrast(1.10) saturate(0.80) sepia(0.18);
+    }
+    .stage.detail-zoom .bg-photo {
+      transform: scale(1.16); transform-origin: 54% 44%;
+    }
+
+    .fg-cutout {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; z-index: 14; pointer-events: none;
+      filter: contrast(1.08) saturate(0.84) sepia(0.14) drop-shadow(0 20px 30px rgba(0, 0, 0, 0.58));
+      transform: scale(1.028);
+    }
+
+    /* Vintage archival mottled parchment weave + subtle cinematic espresso vignette */
+    .paper-overlay {
+      position: absolute; inset: 0; z-index: 22; pointer-events: none;
+      opacity: 0.24; mix-blend-mode: soft-light;
+      background-size: 380px 380px; background-repeat: repeat;
+    }
+    .vignette-overlay {
+      position: absolute; inset: 0; z-index: 24; pointer-events: none;
+      background:
+        radial-gradient(ellipse at 50% 45%, transparent 45%, rgba(10, 8, 6, 0.64) 100%),
+        linear-gradient(180deg, rgba(10, 8, 6, 0.56) 0%, transparent 18%, transparent 66%, rgba(10, 8, 6, 0.84) 100%);
+    }
+
+    /* Minimal floating chronological timeline top rail */
+    .topbar {
+      position: absolute; top: 30px; left: 58px; right: 58px; height: 48px;
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid rgba(243, 232, 213, 0.22); padding-bottom: 12px; z-index: 32;
+    }
+    .brand-block { display: flex; align-items: center; gap: 14px; }
+    .brand-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--crimson-bright); box-shadow: 0 0 12px rgba(224, 41, 56, 0.8);
+    }
+    .brand-name { font-family: var(--mono); font-size: 15px; font-weight: 800; letter-spacing: 0.24em; text-transform: uppercase; color: var(--parchment); }
+    .era-divider { width: 1px; height: 16px; background: rgba(243, 232, 213, 0.34); }
+    .era-tag { font-family: var(--mono); font-size: 13px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(243, 232, 213, 0.72); }
+
+    .timeline-rail { display: flex; align-items: center; gap: 12px; }
+    .timeline-node { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 13px; font-weight: 700; color: rgba(243, 232, 213, 0.48); }
+    .timeline-node .dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(243, 232, 213, 0.34); }
+    .timeline-node.active {
+      color: #ffffff; background: var(--crimson); padding: 4px 12px; border-radius: 2px;
+      box-shadow: 0 4px 16px rgba(196, 30, 43, 0.5);
+    }
+    .timeline-node.active .dot { background: #ffffff; }
+    .timeline-sep { width: 18px; height: 1px; background: rgba(243, 232, 213, 0.25); }
+
+    /* ======================== GIANT STACKED TEXT BEHIND SUBJECT (z-index: 8 < fg-cutout: 14) ======================== */
+    .hero-type-layer {
+      position: absolute; inset: 0; z-index: 8; pointer-events: none;
+      display: flex; flex-direction: column; justify-content: flex-start; align-items: center;
+      padding: 126px 90px 180px 90px; text-align: center;
+    }
+    .hero-type-layer.align-left { align-items: flex-start; text-align: left; padding-left: 96px; max-width: 1220px; }
+    .hero-type-layer.align-right { align-items: flex-end; text-align: right; padding-right: 96px; margin-left: auto; max-width: 1220px; }
+    .hero-type-layer.light-bg { mix-blend-mode: multiply; }
+
+    .hero-line {
+      line-height: 0.88; text-transform: uppercase; display: block;
+      text-shadow: 0 10px 28px rgba(0, 0, 0, 0.56);
+    }
+    .hero-type-layer.light-bg .hero-line { text-shadow: none; }
+
+    .hero-line.serif-italic {
+      font-family: var(--serif); font-style: italic; font-weight: 700;
+      letter-spacing: -0.02em; color: var(--crimson-bright);
+      transform: scaleY(1.14); margin: 4px 0;
+    }
+    .hero-type-layer.light-bg .hero-line.serif-italic { color: #b51824; }
+
+    .hero-line.sans-bold {
+      font-family: var(--sans); font-style: normal; font-weight: 900;
+      letter-spacing: -0.04em; color: var(--parchment);
+    }
+    .hero-type-layer.light-bg .hero-line.sans-bold { color: #c41e2b; }
+
+    /* ======================== EDITORIAL FOREGROUND INFO STRIPS (z-index: 28) ======================== */
+    .editorial-kicker {
+      position: absolute; top: 112px; left: 58px; z-index: 28;
+      display: inline-flex; align-items: center; gap: 12px;
+      background: rgba(14, 11, 8, 0.72); border-left: 4px solid var(--crimson-bright);
+      padding: 8px 18px; font-family: var(--mono); font-size: 14px; font-weight: 800;
+      letter-spacing: 0.20em; text-transform: uppercase; color: var(--parchment);
+      backdrop-filter: blur(4px);
+    }
+
+    .editorial-quote-panel {
+      position: absolute; bottom: 162px; left: 58px; max-width: 780px; z-index: 28;
+      background: linear-gradient(135deg, rgba(16, 13, 10, 0.84) 0%, rgba(16, 13, 10, 0.62) 100%);
+      border-left: 4px solid var(--crimson-bright); padding: 20px 26px;
+      backdrop-filter: blur(6px);
+    }
+    .editorial-quote-panel.right { left: auto; right: 58px; border-left: none; border-right: 4px solid var(--crimson-bright); text-align: right; }
+    .quote-kicker {
+      font-family: var(--mono); font-size: 12px; font-weight: 800; letter-spacing: 0.2em;
+      color: var(--gold); text-transform: uppercase; margin-bottom: 8px;
+    }
+    .quote-body {
+      font-family: var(--serif); font-style: italic; font-size: 27px; line-height: 1.36;
+      color: var(--parchment); font-weight: 600;
+    }
+
+    .plate-credit {
+      position: absolute; bottom: 162px; right: 58px; z-index: 28;
+      font-family: var(--mono); font-size: 13px; font-weight: 700; letter-spacing: 0.14em;
+      color: rgba(243, 232, 213, 0.72); text-transform: uppercase;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
+    }
+    .plate-credit.left { right: auto; left: 58px; }
+
+    .outro-cta {
+      position: absolute; bottom: 168px; left: 50%; transform: translateX(-50%); z-index: 28;
+      background: var(--crimson); color: #ffffff; padding: 14px 30px;
+      font-family: var(--mono); font-size: 16px; font-weight: 900; letter-spacing: 0.22em;
+      text-transform: uppercase; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+    }
+
+    /* ======================== 1280x720 HIGH-CTR CINEMATIC 2.5D THUMBNAIL ======================== */
+    .thumb-stage {
+      position: relative; width: 1280px; height: 720px;
+      background: var(--bg); overflow: hidden;
+    }
+    .thumb-stage .bg-photo { filter: contrast(1.14) saturate(0.84) sepia(0.18); }
+    .thumb-stage .fg-cutout { transform: scale(1.035); }
+    .thumb-type-layer {
+      position: absolute; inset: 0; z-index: 8; pointer-events: none;
+      display: flex; flex-direction: column; justify-content: flex-start; align-items: center;
+      padding: 64px 64px 70px 64px; text-align: center;
+    }
+    .thumb-type-layer.light-bg { mix-blend-mode: multiply; }
+    .thumb-type-layer .hero-line.sans-bold { color: #d62230; }
+    .thumb-kicker {
+      position: absolute; top: 34px; left: 44px; z-index: 28;
+      background: var(--crimson); color: #ffffff; padding: 8px 18px;
+      font-family: var(--mono); font-size: 18px; font-weight: 900;
+      letter-spacing: 0.18em; text-transform: uppercase;
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.65);
+    }
+    .thumb-brand {
+      position: absolute; bottom: 32px; right: 44px; z-index: 28;
+      display: inline-flex; align-items: center; gap: 10px;
+      font-family: var(--mono); font-size: 16px; font-weight: 900;
+      letter-spacing: 0.22em; color: var(--parchment); text-transform: uppercase;
+      text-shadow: 0 3px 14px rgba(0, 0, 0, 0.92);
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script>
+    function esc(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function makePaperDataUrl() {
+      if (window._PAPER_URL) return window._PAPER_URL;
+      const c = document.createElement("canvas");
+      c.width = 240; c.height = 240;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#c8bda8";
+      ctx.fillRect(0, 0, 240, 240);
+      let s = 48271 >>> 0;
+      const rand = () => { s = (s * 1664525 + 1013904223) >>> 0; return (s >>> 0) / 4294967296; };
+      for (let i = 0; i < 60; i++) {
+        const x = rand() * 240, y = rand() * 240, r = 16 + rand() * 52;
+        const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+        g.addColorStop(0, rand() > 0.45 ? "rgba(246,236,214,0.20)" : "rgba(105,86,62,0.16)");
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.strokeStyle = "rgba(85, 70, 52, 0.08)";
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 240; k += 6) {
+        ctx.beginPath(); ctx.moveTo(k, 0); ctx.lineTo(k, 240); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, k); ctx.lineTo(240, k); ctx.stroke();
+      }
+      window._PAPER_URL = c.toDataURL("image/png");
+      return window._PAPER_URL;
+    }
+
+    function splitHeroLines(text, maxLines = 3) {
+      const clean = String(text || "").trim().toUpperCase().replace(/\s+/g, " ");
+      if (!clean) return [];
+      const words = clean.split(" ");
+      if (words.length <= maxLines) return words;
+      const per = Math.ceil(words.length / maxLines);
+      const out = [];
+      for (let i = 0; i < words.length; i += per) out.push(words.slice(i, i + per).join(" "));
+      return out.slice(0, maxLines);
+    }
+
+    function renderStackedLinesHtml(lines, basePx) {
+      return lines.map((line, i) => {
+        const cls = i % 2 === 0 ? "hero-line serif-italic" : "hero-line sans-bold";
+        const scale = Math.min(1.06, Math.max(0.68, 12 / Math.max(4, line.length)));
+        const fs = Math.round(basePx * scale);
+        return `<span class="${cls}" style="font-size:${fs}px;">${esc(line)}</span>`;
+      }).join("");
+    }
+
+    function waitForImages() {
+      const imgs = Array.from(document.querySelectorAll("img"));
+      return Promise.all(
+        imgs.map((img) => {
+          if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+          return new Promise((resolve) => {
+            img.onload = () => resolve();
+            img.onerror = () => resolve();
+          });
+        })
+      );
+    }
+
+    window.renderPlate = async function(data) {
+      const years = Array.isArray(data.timeline_years) && data.timeline_years.length
+        ? data.timeline_years : ["1826", "1839", "1888", "1925", "TODAY"];
+      const chNum = Number(data.chapter_num || 1);
+      const matchedIdx = years.findIndex((yr) => String(data.year_badge || "").includes(String(yr)));
+      const activeIdx = matchedIdx >= 0 ? matchedIdx : Math.min(years.length - 1, Math.max(0, chNum - 1));
+      const layout = data.layout || "archival_split";
+      const bgSrc = esc(data.image_uri || "");
+      const fgSrc = esc(data.fg_image_uri || "");
+      const isLightBg = data.luminance_mode === "light";
+      const attribution = esc(data.attribution || "Archival Photographic Study");
+      const plateCode = `CH.0${chNum} // ${esc(data.year_badge || "ARCHIVE")}`;
+      const paperUrl = makePaperDataUrl();
+
+      const timelineHtml = years.map((yr, idx) => {
+        const active = idx === activeIdx;
+        const sep = idx < years.length - 1 ? '<span class="timeline-sep"></span>' : "";
+        return `<span class="timeline-node ${active ? "active" : ""}"><span class="dot"></span><span>${esc(yr)}</span></span>${sep}`;
+      }).join("");
+
+      const topbarHtml = `
+        <header class="topbar">
+          <div class="brand-block">
+            <div class="brand-dot"></div>
+            <span class="brand-name">FRAME &amp; LIGHT</span>
+            <span class="era-divider"></span>
+            <span class="era-tag">${esc(data.era || "HISTORY OF PHOTOGRAPHY")}</span>
+          </div>
+          <nav class="timeline-rail">${timelineHtml}</nav>
+        </header>`;
+
+      let heroLines = [];
+      let basePx = 178;
+      let alignCls = "";
+      let showQuote = false;
+      let quoteRight = false;
+      let isOutro = layout === "outro_card";
+
+      if (layout === "stat_interrupt") {
+        heroLines = [String(data.stat_value || data.year_badge || "1826"), ...splitHeroLines(data.headline || "", 2)];
+        basePx = 186;
+      } else if (layout === "cold_open_hook") {
+        heroLines = splitHeroLines(data.headline || data.heading || data.doc_title, 3);
+        basePx = 198;
+      } else if (layout === "full_bleed_cinematic" || layout === "detail_zoom") {
+        heroLines = splitHeroLines(data.headline || data.heading || "", 2);
+        basePx = 152;
+        alignCls = "align-left";
+      } else if (layout === "timeline_focus") {
+        heroLines = splitHeroLines(data.headline || data.heading || "", 3);
+        basePx = 166;
+        alignCls = "align-right";
+        showQuote = Boolean(data.pull_quote);
+        quoteRight = true;
+      } else {
+        heroLines = splitHeroLines(data.headline || data.heading || data.doc_title, 3);
+        basePx = 172;
+        showQuote = Boolean(data.pull_quote) && !isOutro;
+      }
+
+      const heroHtml = heroLines.length
+        ? `<div class="hero-type-layer ${alignCls} ${isLightBg ? "light-bg" : ""}">
+             ${renderStackedLinesHtml(heroLines, basePx)}
+           </div>`
+        : "";
+
+      const quoteHtml = showQuote
+        ? `<div class="editorial-quote-panel ${quoteRight ? "right" : ""}">
+             <div class="quote-kicker">${plateCode} • ${esc(data.callout_label || "DOCUMENTARY ARCHIVE")}</div>
+             <div class="quote-body">“${esc(data.pull_quote)}”</div>
+           </div>`
+        : "";
+
+      document.getElementById("root").innerHTML = `
+        <div class="stage ${layout === "detail_zoom" ? "detail-zoom" : ""}">
+          <img class="bg-photo" src="${bgSrc}" alt="Archival background" />
+          ${heroHtml}
+          ${fgSrc ? `<img class="fg-cutout" src="${fgSrc}" alt="2.5D foreground subject" />` : ""}
+          <div class="paper-overlay" style="background-image:url(${paperUrl});"></div>
+          <div class="vignette-overlay"></div>
+          ${topbarHtml}
+          <div class="editorial-kicker">${esc(data.callout_label || data.year_badge || "ARCHIVE")}</div>
+          ${quoteHtml}
+          ${isOutro
+            ? `<div class="outro-cta">FRAME &amp; LIGHT  •  SUBSCRIBE FOR MORE</div>`
+            : `<div class="plate-credit ${quoteRight ? "left" : ""}">${plateCode} • ${attribution}</div>`}
+        </div>`;
+
+      await waitForImages();
+      return { ok: true };
+    };
+
+    window.renderThumbnail = async function(data) {
+      const bgSrc = esc(data.image_uri || "");
+      const fgSrc = esc(data.fg_image_uri || "");
+      const isLightBg = data.luminance_mode === "light";
+      const paperUrl = makePaperDataUrl();
+      const lines = splitHeroLines(data.headline || "FIRST PHOTO IN HISTORY", 3);
+
+      document.getElementById("root").innerHTML = `
+        <div class="thumb-stage">
+          <img class="bg-photo" src="${bgSrc}" alt="Thumbnail background" />
+          <div class="thumb-type-layer ${isLightBg ? "light-bg" : ""}">
+            ${renderStackedLinesHtml(lines, 168)}
+          </div>
+          ${fgSrc ? `<img class="fg-cutout" src="${fgSrc}" alt="Thumbnail foreground cutout" />` : ""}
+          <div class="paper-overlay" style="background-image:url(${paperUrl});"></div>
+          <div class="vignette-overlay"></div>
+          <div class="thumb-kicker">${esc(data.kicker || "VISUAL HISTORY")}</div>
+          <div class="thumb-brand"><span class="brand-dot"></span><span>FRAME &amp; LIGHT</span></div>
+        </div>`;
+
+      await waitForImages();
+      return { ok: true };
+    };
+  </script>
+</body>
+</html>

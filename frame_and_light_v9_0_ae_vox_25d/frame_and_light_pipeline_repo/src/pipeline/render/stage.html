@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1080, height=1920, initial-scale=1.0" />
+  <title>Frame &amp; Light — Cinematic 2.5D Vox Documentary Stage</title>
+  <link rel="stylesheet" href="stage.css" />
+</head>
+<body>
+  <div id="viewport">
+    <!-- Persistent fast-composited full-bleed layers (never re-decoded per frame!) -->
+    <img id="bg-img-b" class="cinema-img" alt="" />
+    <img id="bg-img-a" class="cinema-img" alt="" />
+    <div id="top-scrim"></div>
+
+    <!-- Z-Layer 9: Giant Stacked Crimson/Parchment Typography SANDWICHED BEHIND Foreground Subject -->
+    <svg id="hero-text-svg" viewBox="0 0 1080 1920" width="1080" height="1920" xmlns="http://www.w3.org/2000/svg"></svg>
+
+    <!-- Z-Layer 14: 2.5D Foreground Subject Cutout (passes IN FRONT of giant text!) -->
+    <img id="fg-img-a" class="cinema-img" alt="" />
+
+    <!-- Z-Layer 18: Lightweight vector FX / optical reticles / wipe bars / takeaway bar -->
+    <svg id="scene-svg" viewBox="0 0 1080 1920" width="1080" height="1920" xmlns="http://www.w3.org/2000/svg"></svg>
+
+    <!-- Tactile vintage archival paper weave + cinematic vignette -->
+    <div id="paper-texture"></div>
+    <div id="cinematic-vignette"></div>
+
+    <!-- Subtle editorial safe-zone HUD -->
+    <div id="hud-layer">
+      <div class="progress-track">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+      <div class="hud-top-meta">
+        <span class="hud-badge" id="hud-brand"><span class="hud-dot"></span>FRAME &amp; LIGHT</span>
+        <span id="hud-tc">00:00.0S</span>
+      </div>
+    </div>
+
+    <div id="scene-tag"></div>
+
+    <div id="caption-safe-zone">
+      <div id="caption-box"></div>
+    </div>
+
+    <div id="transition-overlay"></div>
+    <div id="grain-overlay"></div>
+  </div>
+
+  <!-- Parameterized Cinematic 2.5D Vox After Effects Templates -->
+  <script src="templates/common.js"></script>
+  <script src="templates/intro_sting.js"></script>
+  <script src="templates/aperture_iris.js"></script>
+  <script src="templates/shutter_curtain.js"></script>
+  <script src="templates/light_prism.js"></script>
+  <script src="templates/thirds_grid.js"></script>
+  <script src="templates/focal_depth.js"></script>
+  <script src="templates/exposure_meter.js"></script>
+  <script src="templates/story_frame.js"></script>
+  <script src="templates/before_after.js"></script>
+  <script src="templates/stat_punch.js"></script>
+  <script src="templates/loop_outro.js"></script>
+
+  <script>
+    window.MOTION_STATE = {
+      manifest: null,
+      lastGrainTick: -1,
+      activeBgA: "",
+      activeBgB: "",
+      activeFgA: "",
+    };
+
+    function initVintagePaperTexture() {
+      const c = document.createElement("canvas");
+      c.width = 270;
+      c.height = 270;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#c8bda8";
+      ctx.fillRect(0, 0, 270, 270);
+
+      let s = 91827364 >>> 0;
+      const rand = () => {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        return (s >>> 0) / 4294967296;
+      };
+
+      for (let i = 0; i < 65; i++) {
+        const x = rand() * 270;
+        const y = rand() * 270;
+        const r = 18 + rand() * 58;
+        const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+        const warm = rand() > 0.45 ? "rgba(246,236,214,0.18)" : "rgba(116,96,72,0.14)";
+        g.addColorStop(0, warm);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = "rgba(85, 70, 52, 0.08)";
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 270; k += 6) {
+        ctx.beginPath(); ctx.moveTo(k, 0); ctx.lineTo(k, 270); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, k); ctx.lineTo(270, k); ctx.stroke();
+      }
+
+      document.getElementById("paper-texture").style.backgroundImage = `url(${c.toDataURL("image/png")})`;
+    }
+
+    function initFilmGrainTile() {
+      const c = document.createElement("canvas");
+      c.width = 180;
+      c.height = 180;
+      const ctx = c.getContext("2d");
+      const img = ctx.createImageData(180, 180);
+      const data = img.data;
+      let s = 20261212 >>> 0;
+      for (let i = 0; i < data.length; i += 4) {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        const v = 90 + ((s >>> 24) & 150);
+        data[i] = v;
+        data[i + 1] = Math.max(0, v - 4);
+        data[i + 2] = Math.max(0, v - 10);
+        data[i + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+      document.getElementById("grain-overlay").style.backgroundImage = `url(${c.toDataURL("image/png")})`;
+    }
+
+    function shiftFilmGrain(tick) {
+      const el = document.getElementById("grain-overlay");
+      const gx = ((tick * 41) % 64) - 32;
+      const gy = ((tick * 59) % 64) - 32;
+      el.style.transform = `translate3d(${gx}px, ${gy}px, 0)`;
+    }
+
+    window.initStage = async function initStage(manifest) {
+      window.MOTION_STATE.manifest = manifest;
+      const brandEl = document.getElementById("hud-brand");
+      brandEl.innerHTML = `<span class="hud-dot"></span>${window.MotionCommon.escapeHtml((manifest.brand_name || "FRAME & LIGHT").toUpperCase())}`;
+      initVintagePaperTexture();
+      initFilmGrainTile();
+      shiftFilmGrain(0);
+
+      const urls = new Set();
+      for (const sc of manifest.scenes || []) {
+        const pr = sc.params || {};
+        if (pr.photo_a) urls.add(pr.photo_a);
+        if (pr.photo_a_fg) urls.add(pr.photo_a_fg);
+        if (pr.photo_b) urls.add(pr.photo_b);
+      }
+      await Promise.all(
+        Array.from(urls).map(
+          (u) =>
+            new Promise((resolve) => {
+              const img = new Image();
+              img.onload = () => (img.decode ? img.decode().catch(() => {}).finally(resolve) : resolve());
+              img.onerror = resolve;
+              img.src = u;
+            })
+        )
+      );
+    };
+
+    function findActiveScene(scenes, timeSec) {
+      for (let i = 0; i < scenes.length; i++) {
+        const sc = scenes[i];
+        if (timeSec >= sc.start_sec && timeSec < sc.end_sec) {
+          return { scene: sc, index: i };
+        }
+      }
+      return { scene: scenes[scenes.length - 1], index: scenes.length - 1 };
+    }
+
+    function findActivePhrase(phrases, timeSec) {
+      for (let i = 0; i < phrases.length; i++) {
+        const ph = phrases[i];
+        if (timeSec >= ph.start_sec - 0.04 && timeSec <= ph.end_sec + 0.12) {
+          return ph;
+        }
+      }
+      return null;
+    }
+
+    function renderCaptions(manifest, timeSec) {
+      const box = document.getElementById("caption-box");
+      const phrase = findActivePhrase(manifest.caption_phrases, timeSec);
+      if (!phrase) {
+        box.innerHTML = "";
+        return { active: false, text: "", x: 540, y: 1380, width: 0, height: 0, right: 540, bottom: 1380 };
+      }
+
+      const totalChars = phrase.words.reduce((acc, w) => acc + w.word.length + 1, 0);
+      const fontSize = totalChars > 34 ? 42 : totalChars > 24 ? 48 : 54;
+
+      let html = "";
+      for (const w of phrase.words) {
+        const isActive = timeSec >= w.start_sec && timeSec <= w.end_sec + 0.06;
+        const isSpoken = timeSec >= w.start_sec;
+        const elapsed = Math.max(0, timeSec - w.start_sec);
+        const reveal = window.MotionCommon.easeOutExpo(Math.min(1, elapsed / 0.14));
+        const ty = isSpoken ? (1 - reveal) * 10 : 8;
+        const scale = isActive ? 1.0 + 0.06 * reveal : 1.0;
+        const op = isSpoken ? 1.0 : 0.68;
+        const cls = [
+          "cap-word",
+          isSpoken ? "spoken" : "",
+          isActive ? "active" : "",
+          w.emphasis ? "emphasis" : "",
+        ].filter(Boolean).join(" ");
+
+        html += `<span class="${cls}" style="font-size:${fontSize}px;opacity:${op.toFixed(3)};transform:translate3d(0,${ty.toFixed(2)}px,0) scale(${scale.toFixed(3)})">${window.MotionCommon.escapeHtml(w.word)}</span>`;
+      }
+      box.innerHTML = html;
+
+      const rect = box.getBoundingClientRect();
+      return {
+        active: true,
+        text: phrase.words.map((w) => w.word).join(" "),
+        x: Math.round(rect.left * 100) / 100,
+        y: Math.round(rect.top * 100) / 100,
+        width: Math.round(rect.width * 100) / 100,
+        height: Math.round(rect.height * 100) / 100,
+        right: Math.round(rect.right * 100) / 100,
+        bottom: Math.round(rect.bottom * 100) / 100,
+      };
+    }
+
+    window.renderFrame = function renderFrame(frameIdx) {
+      const C = window.MotionCommon;
+      const m = window.MOTION_STATE.manifest;
+      const fps = m.fps || 30;
+      const totalFrames = m.total_frames;
+      const timeSec = frameIdx / fps;
+      const globalP = Math.min(1, frameIdx / Math.max(1, totalFrames - 1));
+
+      document.getElementById("progress-fill").style.width = `${(globalP * 100).toFixed(2)}%`;
+      document.getElementById("hud-tc").textContent = `00:${timeSec.toFixed(1).padStart(4, "0")}S`;
+
+      const grainTick = Math.floor(frameIdx / 3);
+      if (grainTick !== window.MOTION_STATE.lastGrainTick) {
+        shiftFilmGrain(grainTick);
+        window.MOTION_STATE.lastGrainTick = grainTick;
+      }
+
+      const { scene, index } = findActiveScene(m.scenes, timeSec);
+      const localDur = Math.max(0.05, scene.end_sec - scene.start_sec);
+      const localP = Math.max(0, Math.min(1, (timeSec - scene.start_sec) / localDur));
+
+      const svg = document.getElementById("scene-svg");
+      const renderer = window.MOTION_TEMPLATES[scene.template];
+      if (!renderer) {
+        throw new Error(`Missing JS motion template: ${scene.template}`);
+      }
+      const tagText = renderer(svg, scene.params || {}, localP, timeSec, frameIdx, index);
+      const tagEl = document.getElementById("scene-tag");
+      if (tagText && scene.template !== "intro_sting" && scene.template !== "loop_outro") {
+        tagEl.innerHTML = `<span class="fig-rule"></span><span>${C.escapeHtml(tagText)}</span><span class="fig-rule"></span>`;
+        tagEl.style.opacity = "0.86";
+      } else {
+        tagEl.innerHTML = "";
+        tagEl.style.opacity = "0";
+      }
+
+      let transOpacity = 0;
+      const edgeSec = 0.085;
+      if (scene.template !== "intro_sting" && timeSec - scene.start_sec < edgeSec) {
+        transOpacity = (1 - (timeSec - scene.start_sec) / edgeSec) * 0.55;
+      } else if (scene.template !== "loop_outro" && scene.end_sec - timeSec < edgeSec) {
+        transOpacity = (1 - (scene.end_sec - timeSec) / edgeSec) * 0.55;
+      }
+      document.getElementById("transition-overlay").style.opacity = transOpacity.toFixed(3);
+
+      const bbox = renderCaptions(m, timeSec);
+      bbox.frame = frameIdx;
+      bbox.time_sec = Math.round(timeSec * 1000) / 1000;
+      return bbox;
+    };
+  </script>
+</body>
+</html>
